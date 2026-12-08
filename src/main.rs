@@ -626,9 +626,13 @@ fn run(args: &[&str]) -> Result<()> {
             Ok(())
         }
         ["install-dep", pkg @ ("asusctl" | "supergfxctl")] => {
+            let already_installed = Path::new(&format!("/usr/bin/{pkg}")).is_file();
             command("/usr/bin/pacman", &["-S", "--needed", "--noconfirm", pkg])?;
             if *pkg == "asusctl" {
                 let _ = command("/usr/bin/systemctl", &["enable", "--now", "asusd.service"]);
+            }
+            if !already_installed {
+                let _ = modes::record_installed_dep(pkg);
             }
             Ok(())
         }
@@ -639,8 +643,13 @@ fn run(args: &[&str]) -> Result<()> {
                 .ok_or("Install yay or paru first to install Cardwire from the AUR.")?;
             let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
             if Path::new(launcher).is_file() {
+                let record = if !Path::new("/usr/bin/cardwire").is_file() {
+                    " && sudo /usr/local/bin/asus-power-omarchy record-dep cardwire"
+                } else {
+                    ""
+                };
                 Command::new(launcher)
-                    .arg(format!("{helper} -S --needed cardwire && sudo systemctl enable --now cardwired.service"))
+                    .arg(format!("{helper} -S --needed cardwire && sudo systemctl enable --now cardwired.service{record}"))
                     .spawn()
                     .map_err(|e| e.to_string())?;
                 Ok(())

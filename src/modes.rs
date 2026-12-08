@@ -729,6 +729,7 @@ struct Baseline {
     cpu_max_freq_mhz: Option<u32>,
     pcie_aspm: Option<String>,
     overdrive: Option<u32>,
+    installed_deps: Vec<String>,
 }
 
 fn current_aspm() -> Option<String> {
@@ -761,6 +762,7 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
         cpu_max_freq_mhz: crate::frequency_limits(&crate::policies()).map(|l| l.current / 1000),
         pcie_aspm: current_aspm(),
         overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_od/current_value")),
+        installed_deps: Vec::new(),
     };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -769,7 +771,28 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
     integration::atomic(path, &bytes)
 }
 
-fn restore_defaults() -> Result<()> {
+pub(crate) fn record_installed_dep(pkg: &str) -> Result<()> {
+    if !matches!(pkg, "asusctl" | "supergfxctl" | "cardwire") {
+        return Err("Unknown package.".into());
+    }
+    let _guard = lock()?;
+    let path = Path::new(BASELINE);
+    let mut baseline: Baseline = fs::read(path)
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    if !baseline.installed_deps.iter().any(|p| p == pkg) {
+        baseline.installed_deps.push(pkg.to_owned());
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = serde_json::to_vec_pretty(&baseline).map_err(|e| e.to_string())?;
+        integration::atomic(path, &bytes)?;
+    }
+    Ok(())
+}
+
+fn restore_defaults(remove_deps: bool) -> Result<()> {
     let _guard = lock()?;
     let baseline: Baseline = fs::read(BASELINE)
         .ok()
@@ -816,6 +839,25 @@ fn restore_defaults() -> Result<()> {
     // 6. Reset NVIDIA GPU clock lock if active
     if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
         let _ = crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]);
+    }
+
+    // 7. Remove optional system packages that were installed by this plugin (only on full uninstall)
+    if remove_deps {
+        for pkg in &baseline.installed_deps {
+            if !matches!(pkg.as_str(), "asusctl" | "supergfxctl" | "cardwire") {
+                continue;
+            }
+            let svc = match pkg.as_str() {
+                "asusctl" => Some("asusd.service"),
+                "supergfxctl" => Some("supergfxd.service"),
+                "cardwire" => Some("cardwired.service"),
+                _ => None,
+            };
+            if let Some(svc) = svc {
+                let _ = crate::command("/usr/bin/systemctl", &["disable", "--now", svc]);
+            }
+            let _ = crate::command("/usr/bin/pacman", &["-Rs", "--noconfirm", pkg]);
+        }
     }
     Ok(())
 }
@@ -884,7 +926,9 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
             .and_then(|id| mode_detail(&load()?.unwrap_or_else(initial), id))
             .and_then(json),
         ["snapshot-baseline"] => snapshot_baseline(),
-        ["restore-defaults"] => restore_defaults(),
+        ["record-dep", pkg] => record_installed_dep(pkg),
+        ["restore-defaults"] => restore_defaults(false),
+        ["restore-defaults", "--remove-deps"] => restore_defaults(true),
         ["fan-purge", value] => fan_purge(value),
         ["mode-factory", value] | ["mode-factory", value, "firmware"] => id(value).and_then(|id| {
             let _guard = if args.len() == 3 {

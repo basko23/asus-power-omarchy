@@ -39,7 +39,7 @@ case "${1:-user}" in
     ;;
   uninstall)
     if [ -x /usr/local/bin/asus-power-omarchy ]; then
-      sudo /usr/local/bin/asus-power-omarchy restore-defaults || true
+      sudo /usr/local/bin/asus-power-omarchy restore-defaults --remove-deps || true
     fi
     if systemctl is-active --quiet asus-power-omarchy.service || systemctl is-enabled --quiet asus-power-omarchy.service; then
       sudo systemctl disable --now asus-power-omarchy.service
