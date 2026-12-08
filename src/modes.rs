@@ -729,7 +729,33 @@ struct Baseline {
     cpu_max_freq_mhz: Option<u32>,
     pcie_aspm: Option<String>,
     overdrive: Option<u32>,
+    user_home: Option<String>,
     installed_deps: Vec<String>,
+}
+
+fn detect_user_home() -> Option<String> {
+    let target_uid = std::env::var("PKEXEC_UID").ok();
+    let target_user = std::env::var("SUDO_USER").ok();
+    if let Ok(passwd) = fs::read_to_string("/etc/passwd") {
+        for line in passwd.lines() {
+            let mut cols = line.split(':');
+            let user = cols.next()?;
+            let _pw = cols.next()?;
+            let uid = cols.next()?;
+            let _gid = cols.next()?;
+            let _gecos = cols.next()?;
+            let home = cols.next()?;
+            if (target_uid.as_deref() == Some(uid) || target_user.as_deref() == Some(user))
+                && home.starts_with("/home/")
+                && Path::new(home).is_dir()
+            {
+                return Some(home.to_owned());
+            }
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .filter(|h| h.starts_with("/home/") && Path::new(h).is_dir())
 }
 
 fn current_aspm() -> Option<String> {
@@ -742,6 +768,17 @@ fn current_aspm() -> Option<String> {
 pub(crate) fn snapshot_baseline() -> Result<()> {
     let path = Path::new(BASELINE);
     if path.exists() {
+        // Ensure user_home is recorded on existing baselines from earlier versions.
+        if let Ok(data) = fs::read(path)
+            && let Ok(mut existing) = serde_json::from_slice::<Baseline>(&data)
+            && existing.user_home.is_none()
+            && let Some(home) = detect_user_home()
+        {
+            existing.user_home = Some(home);
+            if let Ok(bytes) = serde_json::to_vec_pretty(&existing) {
+                let _ = integration::atomic(path, &bytes);
+            }
+        }
         return Ok(());
     }
     let power_profile = crate::command("/usr/bin/powerprofilesctl", &["get"])
@@ -762,6 +799,7 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
         cpu_max_freq_mhz: crate::frequency_limits(&crate::policies()).map(|l| l.current / 1000),
         pcie_aspm: current_aspm(),
         overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_od/current_value")),
+        user_home: detect_user_home(),
         installed_deps: Vec::new(),
     };
     if let Some(parent) = path.parent() {
@@ -769,6 +807,13 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
     }
     let bytes = serde_json::to_vec_pretty(&baseline).map_err(|e| e.to_string())?;
     integration::atomic(path, &bytes)
+}
+
+pub(crate) fn baseline_user_home() -> Option<String> {
+    fs::read(BASELINE)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Baseline>(&data).ok())
+        .and_then(|b| b.user_home)
 }
 
 pub(crate) fn record_installed_dep(pkg: &str) -> Result<()> {
@@ -1063,7 +1108,30 @@ fn watch_loop() -> Result<()> {
     let mut pending_source = None;
     let mut last_stamp = None;
     let mut last_thermal_json: Option<Vec<u8>> = None;
+    let mut plugin_missing_since: Option<std::time::Instant> = None;
+    let mut next_plugin_check = std::time::Instant::now() + Duration::from_secs(10);
     while !crate::daemon::stopping() {
+        let now_check = std::time::Instant::now();
+        if now_check >= next_plugin_check {
+            next_plugin_check = now_check + Duration::from_secs(5);
+            if let Some(home) = baseline_user_home() {
+                let plugins_root = Path::new(&home).join(".config/omarchy/plugins");
+                let plugin_dir = plugins_root.join("io.github.basko23.asus-power");
+                if plugins_root.is_dir() && !plugin_dir.exists() {
+                    let since = *plugin_missing_since.get_or_insert(now_check);
+                    if now_check.duration_since(since) >= Duration::from_secs(15) {
+                        eprintln!("ASUS Power plugin removed externally; restoring baseline and cleaning up.");
+                        if let Some(previous) = controller.take() {
+                            previous.restore(true);
+                        }
+                        let _ = crate::full_system_uninstall(&home, false);
+                        std::process::exit(0);
+                    }
+                } else {
+                    plugin_missing_since = None;
+                }
+            }
+        }
         let current_uptime = uptime();
         let resumed = previous_uptime
             .zip(current_uptime)

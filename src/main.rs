@@ -565,6 +565,37 @@ fn number(value: &str) -> Result<u32> {
         .map_err(|_| "Expected an unsigned integer.".into())
 }
 
+pub(crate) fn full_system_uninstall(user_home: &str, stop_service: bool) -> Result<()> {
+    let home = Path::new(user_home);
+    if !home.is_absolute()
+        || !home.is_dir()
+        || (!user_home.starts_with("/home/") && user_home != "/root")
+    {
+        return Err("Invalid user home directory.".into());
+    }
+    let _ = modes::restore_defaults(true);
+    if stop_service {
+        let _ = command("/usr/bin/systemctl", &["disable", "--now", "asus-power-omarchy.service"]);
+    } else {
+        let _ = command("/usr/bin/systemctl", &["disable", "asus-power-omarchy.service"]);
+    }
+    for path in [
+        SERVICE_PATH,
+        "/usr/local/bin/asus-power-omarchy",
+        POLKIT_ACTION,
+        POLKIT_RULE,
+    ] {
+        let _ = fs::remove_file(path);
+    }
+    let _ = fs::remove_dir_all("/var/lib/asus-power-omarchy");
+    let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
+    let _ = fs::remove_dir_all(home.join(".config/omarchy/plugins/io.github.basko23.asus-power"));
+    let _ = fs::remove_file(home.join(".local/bin/asus-power-omarchy"));
+    let _ = fs::remove_file(home.join(".config/uwsm/env.d/80-asus-power-igpu"));
+    let _ = fs::remove_dir_all(home.join(".local/share/asus-power-omarchy"));
+    Ok(())
+}
+
 fn json<T: Serialize>(value: T) -> Result<()> {
     println!(
         "{}",
@@ -657,32 +688,7 @@ fn run(args: &[&str]) -> Result<()> {
                 Err(format!("Run `{helper} -S cardwire` in a terminal to install Cardwire."))
             }
         }
-        ["system-uninstall", user_home] => {
-            let home = Path::new(user_home);
-            if !home.is_absolute()
-                || !home.is_dir()
-                || (!user_home.starts_with("/home/") && *user_home != "/root")
-            {
-                return Err("Invalid user home directory.".into());
-            }
-            let _ = modes::restore_defaults(true);
-            let _ = command("/usr/bin/systemctl", &["disable", "--now", "asus-power-omarchy.service"]);
-            for path in [
-                SERVICE_PATH,
-                "/usr/local/bin/asus-power-omarchy",
-                POLKIT_ACTION,
-                POLKIT_RULE,
-            ] {
-                let _ = fs::remove_file(path);
-            }
-            let _ = fs::remove_dir_all("/var/lib/asus-power-omarchy");
-            let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
-            let _ = fs::remove_dir_all(home.join(".config/omarchy/plugins/io.github.basko23.asus-power"));
-            let _ = fs::remove_file(home.join(".local/bin/asus-power-omarchy"));
-            let _ = fs::remove_file(home.join(".config/uwsm/env.d/80-asus-power-igpu"));
-            let _ = fs::remove_dir_all(home.join(".local/share/asus-power-omarchy"));
-            Ok(())
-        }
+        ["system-uninstall", user_home] => full_system_uninstall(user_home, true),
         ["polkit-install"] => {
             if let Some(parent) = Path::new(POLKIT_ACTION).parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
