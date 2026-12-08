@@ -36,6 +36,25 @@ Column {
   spacing: Style.spacing.lg
 
   function t(key) { return strings ? strings.t(key) : key }
+  function showHint(title, body, owner) {
+    let host = owner ? owner.parent : null
+    while (host && typeof host.setHint !== "function") host = host.parent
+    if (host) host.setHint(title, body, owner)
+  }
+  function hideHint(owner) {
+    let host = owner ? owner.parent : null
+    while (host && typeof host.clearHint !== "function") host = host.parent
+    if (host) host.clearHint(owner)
+  }
+  function modeHint(m) {
+    if (!m) return t("hintPerformanceModes")
+    if (m.id === 3) return t("hintModeExtraSilent")
+    if (m.id === 2) return t("hintModeSilent")
+    if (m.id === 0) return t("hintModeBalanced")
+    if (m.id === 1) return t("hintModeTurbo")
+    const baseName = ["Balanced", "Turbo", "Silent"][m.base ?? 0] ?? "Balanced"
+    return t("hintModeCustom").arg(baseName)
+  }
   function modeIcon(m) {
     if (m?.icon) return m.icon
     return ["󰾅", "", "󰌪"][m?.base ?? 0] ?? "󰓅"
@@ -148,11 +167,8 @@ Column {
           onClicked: root.selectMode(modelData.id)
           HoverHandler {
             onHoveredChanged: {
-              let host = edModeBtn.parent
-              while (host && typeof host.setHint !== "function") host = host.parent
-              if (!host) return
-              if (hovered && root.iconOnlyModes) host.setHint(modelData.name, root.t("hintPerformanceModes"), edModeBtn)
-              else host.clearHint(edModeBtn)
+              if (hovered) root.showHint(modelData.name, root.modeHint(modelData), edModeBtn)
+              else root.hideHint(edModeBtn)
             }
           }
         }
@@ -221,9 +237,17 @@ Column {
     }
 
     RowLayout {
+      id: iconPickerRow
       width: parent.width
       visible: root.hasMode && !root.builtin
       spacing: Style.spacing.xs
+
+      HoverHandler {
+        onHoveredChanged: {
+          if (hovered) root.showHint(root.t("modeName"), root.t("hintModeIcon"), iconPickerRow)
+          else root.hideHint(iconPickerRow)
+        }
+      }
 
       Repeater {
         model: root.iconChoices
@@ -272,6 +296,7 @@ Column {
 
     headerRight: [
       ToggleSwitch {
+        id: fansApplyToggle
         anchors.verticalCenter: parent.verticalCenter
         checked: root.mode.fans_apply === true
         enabled: root.editable
@@ -279,6 +304,12 @@ Column {
         foreground: Commons.Color.popups.text
         trackHeight: 18
         onToggled: if (root.editable) root.stage("fans_apply", !root.mode.fans_apply)
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint(root.t("applyCustomFans"), root.t("hintApplyCustomFans"), fansApplyToggle)
+            else root.hideHint(fansApplyToggle)
+          }
+        }
       },
       PanelActionButton {
         anchors.verticalCenter: parent.verticalCenter
@@ -353,6 +384,7 @@ Column {
       spacing: Style.spacing.sm
 
       Dropdown {
+        id: boostDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         rowHeight: Style.space(28)
@@ -370,9 +402,16 @@ Column {
           { value: "max", label: root.t("boostMax") }
         ].filter(option => root.mode.cpu_governor !== "performance" || ["default", "disabled"].includes(option.value))
         onChanged: choice => root.stage("cpu_boost", choice)
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint(root.t("cpuBoost"), root.t("hintCpuBoost"), boostDrop)
+            else root.hideHint(boostDrop)
+          }
+        }
       }
 
       Dropdown {
+        id: govDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         rowHeight: Style.space(28)
@@ -387,10 +426,17 @@ Column {
           { value: "performance", label: root.t("govPerformance") }
         ].filter(option => option.value === "default" || (root.hardware.governors ?? []).includes(option.value))
         onChanged: choice => root.stage("cpu_governor", choice)
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint(root.t("cpuGovernor"), root.t("hintCpuGovernor"), govDrop)
+            else root.hideHint(govDrop)
+          }
+        }
       }
     }
 
     Dropdown {
+      id: aspmDrop
       width: parent.width
       rowHeight: Style.space(28)
       popupRowHeight: Style.space(26)
@@ -405,6 +451,12 @@ Column {
         { value: "powersupersave", label: root.t("aspmSuperSave") }
       ]
       onChanged: choice => root.stage("pcie_aspm", choice === "default" ? null : choice)
+      HoverHandler {
+        onHoveredChanged: {
+          if (hovered) root.showHint(root.t("pcieAspm"), root.t("hintPcieAspm"), aspmDrop)
+          else root.hideHint(aspmDrop)
+        }
+      }
     }
 
     LimitRow {
@@ -493,6 +545,7 @@ Column {
 
     headerRight: [
       ToggleSwitch {
+        id: powerApplyToggle
         anchors.verticalCenter: parent.verticalCenter
         checked: root.mode.power_apply === true
         enabled: root.editable
@@ -500,13 +553,26 @@ Column {
         foreground: Commons.Color.popups.text
         trackHeight: 18
         onToggled: if (root.editable) root.stage("power_apply", !root.mode.power_apply)
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint(root.t("applyPowerLimits"), root.t("hintApplyPowerLimits"), powerApplyToggle)
+            else root.hideHint(powerApplyToggle)
+          }
+        }
       }
     ]
 
     RowLayout {
+      id: pptSourceRow
       width: parent.width
       visible: root.mode.power_apply === true
       spacing: Style.spacing.xs
+      HoverHandler {
+        onHoveredChanged: {
+          if (hovered) root.showHint(root.t("cpuGpuLimits"), root.t("hintPptSource"), pptSourceRow)
+          else root.hideHint(pptSourceRow)
+        }
+      }
       Repeater {
         model: [
           { value: "ppt", label: root.t("pluggedIn") },
@@ -598,6 +664,7 @@ Column {
       spacing: Style.spacing.xs
 
       Dropdown {
+        id: modeGpuDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         rowHeight: Style.space(28)
@@ -614,9 +681,16 @@ Column {
           { value: "smart", label: "Smart" }
         ]
         onChanged: choice => root.stage("gpu_mode", choice === "" ? null : choice)
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint(root.t("gpuMode"), root.t("hintModeGpu"), modeGpuDrop)
+            else root.hideHint(modeGpuDrop)
+          }
+        }
       }
 
       Dropdown {
+        id: modeDisplayDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         rowHeight: Style.space(28)
@@ -632,9 +706,16 @@ Column {
           { value: "auto", label: root.t("sourceHz") }
         ]
         onChanged: choice => root.stage("display_refresh", choice === "" ? null : choice)
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint(root.t("display"), root.t("hintModeDisplay"), modeDisplayDrop)
+            else root.hideHint(modeDisplayDrop)
+          }
+        }
       }
 
       Dropdown {
+        id: modeOverdriveDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         rowHeight: Style.space(28)
@@ -649,6 +730,12 @@ Column {
           { value: "off", label: root.t("off") }
         ]
         onChanged: choice => root.stage("display_overdrive", choice === "on" ? true : choice === "off" ? false : null)
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint("Overdrive", root.t("hintModeOverdrive"), modeOverdriveDrop)
+            else root.hideHint(modeOverdriveDrop)
+          }
+        }
       }
     }
   }

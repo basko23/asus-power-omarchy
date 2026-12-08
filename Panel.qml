@@ -59,6 +59,8 @@ Panel {
   property string effect: "static"
   property string auraSpeed: "normal"
   property string auraZone: "1"
+  property int purgeDuration: 10
+  property int purgeRemaining: 0
 
   PersistentProperties {
     id: preferences
@@ -85,6 +87,15 @@ Panel {
   function modeIcon(m) {
     if (m?.icon) return m.icon
     return ["󰾅", "", "󰌪"][m?.base ?? 0] ?? root.icon
+  }
+  function modeHint(m) {
+    if (!m) return root.t("hintPerformanceMode")
+    if (m.id === 3) return root.t("hintModeExtraSilent")
+    if (m.id === 2) return root.t("hintModeSilent")
+    if (m.id === 0) return root.t("hintModeBalanced")
+    if (m.id === 1) return root.t("hintModeTurbo")
+    const baseName = ["Balanced", "Turbo", "Silent"][m.base ?? 0] ?? "Balanced"
+    return root.t("hintModeCustom").arg(baseName)
   }
   readonly property string activeModeIcon: {
     const modes = catalog.modes ?? []
@@ -211,6 +222,14 @@ Panel {
   }
 
   Timer {
+    id: purgeTimer
+    interval: 1000
+    repeat: true
+    running: root.purgeRemaining > 0
+    onTriggered: root.purgeRemaining = Math.max(0, root.purgeRemaining - 1)
+  }
+
+  Timer {
     running: root.opened && !actions.running
     repeat: true
     interval: 3000
@@ -282,6 +301,7 @@ Panel {
     stderr: StdioCollector { id: errors }
     onExited: function(code) {
       Qt.callLater(function() {
+        if (root.operation === "fan-purge") root.purgeRemaining = 0
         if (code !== 0) {
           root.show("error", true, errors.text)
         } else if (root.operation === "gpu") {
@@ -639,11 +659,18 @@ Panel {
                     font.pixelSize: Style.font.caption
                   },
                   ToggleSwitch {
+                    id: iconOnlyToggle
                     anchors.verticalCenter: parent.verticalCenter
                     checked: preferences.iconOnlyModes
                     foreground: Commons.Color.popups.text
                     trackHeight: 16
                     onToggled: preferences.iconOnlyModes = !preferences.iconOnlyModes
+                    HoverHandler {
+                      onHoveredChanged: {
+                        if (hovered) root.setHint(root.t("iconsOnly"), root.t("hintIconsOnly"), iconOnlyToggle)
+                        else root.clearHint(iconOnlyToggle)
+                      }
+                    }
                   }
                 ]
 
@@ -673,7 +700,7 @@ Panel {
                       onClicked: root.assignMode(modelData, "current")
                       HoverHandler {
                         onHoveredChanged: {
-                          if (hovered && preferences.iconOnlyModes) root.setHint(modelData.name, root.t("hintPerformanceMode"), ovModeBtn)
+                          if (hovered) root.setHint(modelData.name, root.modeHint(modelData), ovModeBtn)
                           else root.clearHint(ovModeBtn)
                         }
                       }
@@ -1051,6 +1078,7 @@ Panel {
 
                 headerRight: [
                   Button {
+                    id: chargeOnceBtn
                     visible: root.hw.asusctl === true
                     text: root.t("chargeOnce")
                     implicitHeight: Style.space(28)
@@ -1058,6 +1086,12 @@ Panel {
                     bordered: true
                     focusable: true
                     onClicked: root.call(["charge-once"], false)
+                    HoverHandler {
+                      onHoveredChanged: {
+                        if (hovered) root.setHint(root.t("chargeOnce"), root.t("hintChargeOnce"), chargeOnceBtn)
+                        else root.clearHint(chargeOnceBtn)
+                      }
+                    }
                   }
                 ]
 
@@ -1370,6 +1404,61 @@ Panel {
                 function onFactoryCurvesChanged() {
                   for (const fan of root.hw.fans ?? []) {
                     if (root.factoryCurves[fan]) editor.stageCurve(fan, root.factoryCurves[fan])
+                  }
+                }
+              }
+            }
+
+            // ===================== FAN DUST PURGE (BOTTOM OF FANS TAB) =====================
+            SectionCard {
+              width: parent.width
+              visible: root.tab === "fans" && (root.hw.fans?.length ?? 0) > 0
+              icon: "󰈐"
+              title: root.t("fanPurge")
+              hint: root.t("hintFanPurge")
+              accentColor: root.purgeRemaining > 0 ? Commons.Color.warning : Commons.Color.accent
+
+              RowLayout {
+                width: parent.width
+                spacing: Style.spacing.xs
+
+                Repeater {
+                  model: [5, 10, 15]
+                  delegate: Button {
+                    required property int modelData
+                    Layout.preferredWidth: Style.space(52)
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
+                    text: root.t("fanPurgeSeconds").arg(modelData)
+                    selected: root.purgeDuration === modelData
+                    bordered: true
+                    focusable: true
+                    enabled: !actions.running
+                    onClicked: root.purgeDuration = modelData
+                  }
+                }
+
+                Button {
+                  id: purgeBtn
+                  Layout.fillWidth: true
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  text: root.purgeRemaining > 0
+                    ? ("󰈐  " + root.t("fanPurgeSeconds").arg(root.purgeRemaining))
+                    : ("󰈐  " + root.t("fanPurgeBtn"))
+                  selected: root.purgeRemaining > 0
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable
+                  onClicked: {
+                    root.purgeRemaining = root.purgeDuration
+                    root.call(["fan-purge", root.purgeDuration], true)
+                  }
+                  HoverHandler {
+                    onHoveredChanged: {
+                      if (hovered) root.setHint(root.t("fanPurge"), root.t("hintFanPurge"), purgeBtn)
+                      else root.clearHint(purgeBtn)
+                    }
                   }
                 }
               }

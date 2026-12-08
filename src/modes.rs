@@ -717,6 +717,42 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     Ok(())
 }
 
+fn fan_purge(value: &str) -> Result<()> {
+    let secs: u64 = value
+        .parse()
+        .ok()
+        .filter(|s| matches!(s, 5 | 10 | 15))
+        .ok_or("Purge duration must be 5, 10, or 15 seconds.")?;
+    let _guard = lock()?;
+    let hwmon = fan_hwmon().ok_or("Fan curve control is unavailable.")?;
+    let max_curve: Curve = [
+        30, 40, 50, 60, 70, 80, 90, 95, 100, 100, 100, 100, 100, 100, 100, 100,
+    ];
+    let mut active_fans = Vec::new();
+    for fan in FANS {
+        let index = FANS.iter().position(|&v| v == fan).unwrap() + 1;
+        if hwmon.join(format!("pwm{index}_enable")).exists() {
+            write_fan(fan, Some(max_curve))?;
+            active_fans.push(fan);
+        }
+    }
+    if active_fans.is_empty() {
+        return Err("No controllable fans found.".into());
+    }
+    std::thread::sleep(Duration::from_secs(secs));
+    let restored = load()
+        .ok()
+        .flatten()
+        .and_then(|db| db.get(db.mode).ok().cloned())
+        .is_some_and(|mode| apply(&mode, false).is_ok());
+    if !restored {
+        for fan in active_fans {
+            let _ = write_fan(fan, None);
+        }
+    }
+    Ok(())
+}
+
 fn id(value: &str) -> Result<u8> {
     value.parse().map_err(|_| "Invalid mode ID.".into())
 }
@@ -744,6 +780,7 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
         ["mode-get", value] => id(value)
             .and_then(|id| mode_detail(&load()?.unwrap_or_else(initial), id))
             .and_then(json),
+        ["fan-purge", value] => fan_purge(value),
         ["mode-factory", value] | ["mode-factory", value, "firmware"] => id(value).and_then(|id| {
             let _guard = if args.len() == 3 {
                 require_custom(id)?;
