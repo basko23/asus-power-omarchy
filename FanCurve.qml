@@ -160,15 +160,32 @@ Item {
       }
 
       if (activeIdx >= 0) {
-        ctx.fillStyle = fg
+        const readout = Commons.I18n.formatNumber(points[activeIdx], 0) + " °C  ·  "
+          + Commons.I18n.formatNumber(points[activeIdx + 8], 0) + "%"
+        ctx.fillStyle = root.lineColor
         ctx.textAlign = "right"
         ctx.font = "bold " + Style.font.bodySmall + "px " + Style.font.family
-        ctx.fillText(
-          Commons.I18n.formatNumber(points[activeIdx], 0) + " °C  ·  "
-            + Commons.I18n.formatNumber(points[activeIdx + 8], 0) + "%",
-          root.width - Style.space(10),
-          Style.space(18)
-        )
+        ctx.fillText(readout, root.width - Style.space(10), Style.space(18))
+
+        // Floating callout pill right above the hovered/dragged point
+        const px = root.xFor(points[activeIdx])
+        const py = root.yFor(points[activeIdx + 8])
+        ctx.font = "bold " + Style.font.caption + "px " + Style.font.family
+        const tw = ctx.measureText(readout).width
+        const bw = tw + Style.space(12)
+        const bh = Style.space(20)
+        const bx = Math.max(root.marginLeft, Math.min(root.width - root.marginRight - bw, px - bw / 2))
+        const by = py - bh - Style.space(10) < root.marginTop ? py + Style.space(10) : py - bh - Style.space(10)
+        ctx.fillStyle = Commons.Color.tooltip.background
+        ctx.strokeStyle = root.lineColor
+        ctx.lineWidth = 1.2
+        ctx.beginPath()
+        ctx.roundedRect(bx, by, bw, bh, 4, 4)
+        ctx.fill()
+        ctx.stroke()
+        ctx.fillStyle = Commons.Color.tooltip.text
+        ctx.textAlign = "center"
+        ctx.fillText(readout, bx + bw / 2, by + bh * 0.68)
       }
     }
   }

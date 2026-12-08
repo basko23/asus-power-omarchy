@@ -29,7 +29,7 @@ Column {
   signal selectMode(int mode)
   signal command(var args, bool privileged)
 
-  spacing: Style.spacing.md
+  spacing: Style.spacing.lg
 
   function t(key) { return strings ? strings.t(key) : key }
 
@@ -109,6 +109,7 @@ Column {
   // ===================== MODE SELECTOR CARD =====================
   SectionCard {
     width: parent.width
+    icon: "󰓅"
     title: root.t("performanceModes")
     hint: root.t("hintPerformanceModes")
 
@@ -163,6 +164,8 @@ Column {
       Button {
         id: addButton
         text: root.t("addCopy")
+        implicitHeight: Style.space(28)
+        fontSize: Style.font.bodySmall
         bordered: true
         focusable: true
         enabled: newName.enabled && newName.text.trim() !== ""
@@ -199,6 +202,7 @@ Column {
   SectionCard {
     width: parent.width
     visible: root.section === "fans" && (root.hardware.laptop?.fans?.length ?? 0) > 0
+    icon: "󰈐"
     title: root.t("fanControl")
     hint: root.t("hintFanControl")
 
@@ -244,6 +248,7 @@ Column {
   SectionCard {
     width: parent.width
     visible: root.section === "power"
+    icon: "󰍛"
     title: root.t("cpuTuning")
     hint: root.t("hintCpuTuning")
 
@@ -341,6 +346,8 @@ Column {
     Button {
       visible: root.mode.cpu_temp != null && root.mode.cpu_temp !== 96
       text: root.t("restoreDefaultTemp")
+      implicitHeight: Style.space(28)
+      fontSize: Style.font.bodySmall
       bordered: true
       focusable: true
       enabled: root.editable
@@ -377,6 +384,7 @@ Column {
   SectionCard {
     width: parent.width
     visible: root.section === "power"
+    icon: "󱐋"
     title: root.t("cpuGpuLimits")
     hint: root.t("hintPowerLimits")
 
@@ -478,6 +486,7 @@ Column {
   SectionCard {
     width: parent.width
     visible: root.section === "power"
+    icon: "󰔡"
     title: root.t("modeGpuDisplay")
     hint: root.t("hintModeGpuDisplay")
 

@@ -11,7 +11,7 @@ case "${1:-user}" in
   user)
     cargo build --release --locked
     install -Dm755 "$binary" "$local_bin"
-    for file in manifest.json Panel.qml LimitRow.qml FanCurve.qml ModeEditor.qml InlineChoices.qml SectionCard.qml InfoHint.qml i18n/en.json i18n/ru.json; do
+    for file in manifest.json Panel.qml LimitRow.qml FanCurve.qml ModeEditor.qml InlineChoices.qml SectionCard.qml InfoHint.qml LaptopHero.qml i18n/en.json i18n/ru.json; do
       install -Dm644 "$file" "$plugin/$file"
     done
     omarchy plugin validate "$plugin"

@@ -9,6 +9,7 @@ import qs.Ui
 Rectangle {
   id: root
   property string title: ""
+  property string icon: ""
   property string hint: ""
   property color accentColor: Commons.Color.accent
   default property alias body: bodyColumn.data
@@ -65,6 +66,16 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             color: root.accentColor
             opacity: 0.85
+          }
+
+          Text {
+            visible: root.icon !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.icon
+            color: root.accentColor
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
           }
 
           Text {

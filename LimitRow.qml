@@ -85,14 +85,30 @@ ColumnLayout {
       }
     }
 
-    Text {
-      text: slider.dragging ? root.format(Math.round(slider.liveValue))
-        : root.hasCurrent || root.draft !== null ? root.format(root.selectedValue) : root.unsetLabel
-      textFormat: Text.PlainText
-      color: root.dirty || slider.dragging ? Commons.Color.accent : Commons.Color.popups.text
-      font.family: Style.font.family
-      font.pixelSize: Style.font.subtitle
-      font.bold: true
+    Rectangle {
+      readonly property bool active: root.dirty || slider.dragging
+      implicitWidth: valueLabel.implicitWidth + Style.space(12)
+      implicitHeight: Style.space(24)
+      radius: Style.cornerRadius
+      color: active
+        ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.2)
+        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+      border.width: 1
+      border.color: active
+        ? Commons.Color.accent
+        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+      Text {
+        id: valueLabel
+        anchors.centerIn: parent
+        text: slider.dragging ? root.format(Math.round(slider.liveValue))
+          : root.hasCurrent || root.draft !== null ? root.format(root.selectedValue) : root.unsetLabel
+        textFormat: Text.PlainText
+        color: parent.active ? Commons.Color.accent : Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+        font.bold: true
+      }
     }
   }
 

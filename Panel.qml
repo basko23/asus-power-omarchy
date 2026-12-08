@@ -456,12 +456,9 @@ Panel {
             meta: (root.hw.model ?? "").replace(/\b([A-Z0-9]+)_\1$/i, "$1")
             metaOpacity: 0.8
             iconComponent: Component {
-              Text {
-                text: root.icon
-                textFormat: Text.PlainText
-                color: Commons.Color.accent
-                font.family: Style.font.family
-                font.pixelSize: Style.font.display
+              LaptopHero {
+                gpuActive: root.hardwareState.gpu_state?.runtime === "active"
+                onAc: root.hw.ac !== false
               }
             }
             trailingControl: Component {
@@ -490,6 +487,8 @@ Panel {
                 required property var modelData
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
+                implicitHeight: Style.space(30)
+                fontSize: Style.font.bodySmall
                 text: modelData.label
                 selected: root.tab === modelData.id
                 focusable: true
@@ -590,6 +589,7 @@ Panel {
                 visible: root.hardwareState.privileged_helper === false
                   || root.hardwareState.polkit_configured === false
                   || root.hardwareState.helper_outdated === true
+                icon: "󰒃"
                 title: root.hardwareState.helper_outdated === true ? root.t("helperUpdateTitle") : root.t("polkitTitle")
                 hint: root.t("hintPolkit")
 
@@ -609,6 +609,7 @@ Panel {
 
               SectionCard {
                 width: parent.width
+                icon: "󰓅"
                 title: root.t("performanceMode")
                 hint: root.t("hintPerformanceMode")
 
@@ -638,6 +639,7 @@ Panel {
 
               SectionCard {
                 width: parent.width
+                icon: "󰢮"
                 title: root.t("gpuMode")
                 hint: root.t("hintGpuMode")
                 accentColor: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
@@ -927,6 +929,7 @@ Panel {
 
               SectionCard {
                 width: parent.width
+                icon: "󰍹"
                 title: root.t("display")
                 hint: root.t("hintDisplay")
                 accentColor: Commons.Color.muted
@@ -992,6 +995,7 @@ Panel {
               SectionCard {
                 width: parent.width
                 visible: root.hw.aura === true
+                icon: "󰌌"
                 title: root.t("keyboardBrightness")
                 hint: root.t("hintKeyboardBrightness")
                 accentColor: Commons.Color.muted
@@ -1022,6 +1026,7 @@ Panel {
               SectionCard {
                 width: parent.width
                 visible: root.hw.charge_limit != null
+                icon: "󰁹"
                 title: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
                 hint: root.t("hintBatteryCharge")
                 accentColor: root.hw.ac === false ? Commons.Color.warning : Commons.Color.accent
@@ -1056,12 +1061,13 @@ Panel {
             Column {
               width: parent.width
               visible: root.tab === "keyboard"
-              spacing: Style.spacing.md
+              spacing: Style.spacing.lg
 
               SectionCard {
                 id: auraEffect
                 width: parent.width
                 visible: (root.hw.aura_modes?.length ?? 0) > 0
+                icon: "󰌌"
                 title: root.t("lightingEffect")
                 hint: root.t("hintAuraLighting")
 
@@ -1140,6 +1146,8 @@ Panel {
                   }
                   Button {
                     text: root.applyLabel
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
                     focusable: true
                     bordered: true
                     enabled: !actions.running && (!["temperature", "battery", "power", "gpu"].includes(root.effect) || root.writable)
@@ -1156,6 +1164,8 @@ Panel {
                   Button {
                     visible: root.hardwareState.privileged_helper === true
                     text: root.t("auraManual")
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
                     bordered: true
                     focusable: true
                     onClicked: root.call(["aura-auto", "off"], true)
@@ -1166,6 +1176,7 @@ Panel {
               SectionCard {
                 width: parent.width
                 visible: (root.hw.aura_zones?.length ?? 0) > 0
+                icon: "󰏘"
                 title: root.t("auraZones")
                 hint: root.t("hintAuraZones")
 
@@ -1205,6 +1216,7 @@ Panel {
               SectionCard {
                 width: parent.width
                 visible: root.hardwareState.privileged_helper === true && auraEffect.visible
+                icon: "󰏘"
                 title: root.t("auraProfiles")
                 hint: root.t("hintAuraProfiles")
 
@@ -1220,6 +1232,8 @@ Panel {
                   }
                   Button {
                     text: root.t("saveAuraProfile")
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
                     bordered: true
                     focusable: true
                     enabled: root.writable && auraProfileName.text.trim() !== ""
@@ -1239,6 +1253,8 @@ Panel {
                     spacing: Style.spacing.xs
                     Button {
                       text: modelData.name
+                      implicitHeight: Style.space(28)
+                      fontSize: Style.font.bodySmall
                       selected: root.hardwareState.active_aura_profile === modelData.name
                       bordered: true
                       focusable: true
@@ -1268,6 +1284,7 @@ Panel {
               SectionCard {
                 width: parent.width
                 visible: root.hardwareState.privileged_helper === true
+                icon: "󰌏"
                 title: root.t("specialKeys")
                 hint: root.t("hintSpecialKeys")
 
@@ -1314,6 +1331,7 @@ Panel {
             SectionCard {
               width: parent.width
               visible: root.tab === "power"
+              icon: "󰚥"
               title: root.t("autoPowerModes")
               hint: root.t("hintAutoPowerModes")
 
@@ -1382,6 +1400,7 @@ Panel {
             SectionCard {
               width: parent.width
               visible: root.tab === "power" && root.hardwareState.frequency != null
+              icon: "󰾆"
               title: root.t("systemCpuFreq")
               hint: root.t("hintSystemCpuFreq")
 
@@ -1420,6 +1439,8 @@ Panel {
 
           Button {
             text: root.t("discard")
+            implicitHeight: Style.space(28)
+            fontSize: Style.font.bodySmall
             bordered: true
             focusable: true
             enabled: editor.editable
@@ -1429,6 +1450,8 @@ Panel {
           Button {
             text: root.applyLabel
             Layout.minimumWidth: Style.space(88)
+            implicitHeight: Style.space(28)
+            fontSize: Style.font.bodySmall
             bordered: true
             selected: true
             enabled: editor.editable
