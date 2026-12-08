@@ -4,8 +4,8 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Visually distinct settings block with a themed surface, left accent bar,
-// crisp border, optional header controls, and docked Victoria-style hover hint.
+// Visually distinct settings block with a unified icon+accent mini-badge
+// for exact vertical grid alignment across every card.
 Rectangle {
   id: root
   property string title: ""
@@ -47,54 +47,69 @@ Rectangle {
       id: headerRow
       width: parent.width
       visible: root.title !== "" || rightSlot.children.length > 0
-      spacing: Style.spacing.xs
+      spacing: Style.spacing.sm
 
       Item {
         Layout.fillWidth: true
-        implicitHeight: Math.max(titleRow.implicitHeight, Style.space(20))
+        implicitHeight: Math.max(titleRow.implicitHeight, Style.space(24))
 
         Row {
           id: titleRow
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.space(8)
+          spacing: Style.space(10)
 
+          // Unified accent-bar + icon mini-block with fixed width so all titles align on one vertical axis
           Rectangle {
-            visible: root.title !== ""
-            width: Style.space(3)
-            height: Style.space(12)
-            radius: Style.space(2)
+            visible: root.icon !== "" || root.title !== ""
+            width: root.icon !== "" ? Style.space(26) : Style.space(4)
+            height: Style.space(22)
+            radius: Math.max(2, Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, 5) : 0)
             anchors.verticalCenter: parent.verticalCenter
-            color: root.accentColor
-            opacity: 0.85
+            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
+            border.width: 1
+            border.color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.32)
+            clip: true
+
+            Rectangle {
+              anchors.left: parent.left
+              anchors.top: parent.top
+              anchors.bottom: parent.bottom
+              width: Style.space(3)
+              color: root.accentColor
+            }
+
+            Text {
+              visible: root.icon !== ""
+              anchors.centerIn: parent
+              anchors.horizontalCenterOffset: Style.space(1)
+              textFormat: Text.PlainText
+              text: root.icon
+              color: root.accentColor
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+            }
           }
 
-          Text {
-            visible: root.icon !== ""
+          Row {
             anchors.verticalCenter: parent.verticalCenter
-            leftPadding: Style.space(1)
-            rightPadding: Style.space(2)
-            textFormat: Text.PlainText
-            text: root.icon
-            color: root.accentColor
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-          }
+            spacing: Style.space(6)
 
-          Text {
-            anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: root.title
-            color: Commons.Color.popups.text
-            opacity: 0.92
-            font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
-            font.bold: true
-          }
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: root.title
+              color: Commons.Color.popups.text
+              opacity: 0.94
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
 
-          InfoHint {
-            anchors.verticalCenter: parent.verticalCenter
-            title: root.title
-            hint: root.hint
+            InfoHint {
+              anchors.verticalCenter: parent.verticalCenter
+              title: root.title
+              hint: root.hint
+            }
           }
         }
 
