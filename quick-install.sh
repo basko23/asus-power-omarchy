@@ -3,7 +3,8 @@
 # One-command installer for ASUS Power (Omarchy Shell Plugin)
 set -euo pipefail
 
-REPO_URL="${ASUS_POWER_REPO:-https://github.com/basko23/asus-power-omarchy.git}"
+REPO_SLUG="${ASUS_POWER_REPO_SLUG:-basko23/asus-power-omarchy}"
+REPO_URL="${ASUS_POWER_REPO:-https://github.com/${REPO_SLUG}.git}"
 INSTALL_DIR="${ASUS_POWER_DIR:-$HOME/.local/share/asus-power-omarchy}"
 
 export PATH="$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$PATH"
@@ -12,18 +13,6 @@ log() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 err() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 command -v git >/dev/null 2>&1 || err "git is required. Install it with: sudo pacman -S git"
-
-if ! command -v cargo >/dev/null 2>&1; then
-  log "Rust toolchain (cargo) not found; installing..."
-  if command -v mise >/dev/null 2>&1; then
-    mise use -g rust@latest
-    export PATH="$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$PATH"
-  elif command -v pacman >/dev/null 2>&1; then
-    sudo pacman -S --needed --noconfirm rust
-  else
-    err "Install Rust (cargo) first: https://rustup.rs"
-  fi
-fi
 
 if [[ -d "$INSTALL_DIR/.git" ]]; then
   log "Updating existing checkout in $INSTALL_DIR..."
@@ -36,8 +25,42 @@ fi
 
 cd "$INSTALL_DIR"
 
-log "Building release binary and installing Omarchy plugin..."
-./install.sh user
+use_prebuilt=0
+if [[ "${ASUS_POWER_BUILD_FROM_SOURCE:-0}" != "1" && "$(uname -m)" == "x86_64" ]] && command -v curl >/dev/null 2>&1; then
+  log "Downloading prebuilt release binary (linux-x86_64)..."
+  tmp_dir="$(mktemp -d)"
+  release_base="https://github.com/${REPO_SLUG}/releases/latest/download"
+  if curl -fsSL "${release_base}/asus-power-omarchy-linux-x86_64" -o "$tmp_dir/asus-power-omarchy-linux-x86_64" \
+    && curl -fsSL "${release_base}/SHA256SUMS" -o "$tmp_dir/SHA256SUMS" \
+    && (cd "$tmp_dir" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
+    mkdir -p target/release
+    install -Dm755 "$tmp_dir/asus-power-omarchy-linux-x86_64" target/release/asus-power-omarchy
+    use_prebuilt=1
+    log "Verified prebuilt binary (SHA-256 OK)."
+  else
+    log "Prebuilt binary unavailable; falling back to building from source..."
+  fi
+  rm -rf "$tmp_dir"
+fi
+
+if [[ "$use_prebuilt" == "0" ]]; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    log "Rust toolchain (cargo) not found; installing..."
+    if command -v mise >/dev/null 2>&1; then
+      mise use -g rust@latest
+      export PATH="$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$PATH"
+    elif command -v pacman >/dev/null 2>&1; then
+      sudo pacman -S --needed --noconfirm rust
+    else
+      err "Install Rust (cargo) first: https://rustup.rs"
+    fi
+  fi
+  log "Building release binary and installing Omarchy plugin..."
+  ./install.sh user
+else
+  log "Installing Omarchy plugin..."
+  ASUS_POWER_PREBUILT=1 ./install.sh user
+fi
 
 log "Installing system helper, systemd daemon, and Polkit rule..."
 if [[ -t 0 ]] && command -v sudo >/dev/null 2>&1; then

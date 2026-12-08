@@ -1,0 +1,46 @@
+name: Release Binary
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to upload assets to (e.g. v1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package asset and SHA256SUMS
+        run: |
+          cp target/release/asus-power-omarchy asus-power-omarchy-linux-x86_64
+          sha256sum asus-power-omarchy-linux-x86_64 > SHA256SUMS
+          ls -lh asus-power-omarchy-linux-x86_64 SHA256SUMS
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "ASUS Power $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" asus-power-omarchy-linux-x86_64 SHA256SUMS --clobber

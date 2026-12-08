@@ -9,7 +9,9 @@ plugin="$HOME/.config/omarchy/plugins/io.github.basko23.asus-power"
 
 case "${1:-user}" in
   user)
-    cargo build --release --locked
+    if [[ "${ASUS_POWER_PREBUILT:-0}" != "1" || ! -x "$binary" ]]; then
+      cargo build --release --locked
+    fi
     install -Dm755 "$binary" "$local_bin"
     for file in manifest.json Panel.qml LimitRow.qml FanCurve.qml ModeEditor.qml InlineChoices.qml SectionCard.qml InfoHint.qml LaptopHero.qml i18n/en.json i18n/ru.json; do
       install -Dm644 "$file" "$plugin/$file"
