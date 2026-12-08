@@ -568,106 +568,43 @@ Panel {
                 onClicked: root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
               }
 
-              PanelSeparator { width: parent.width; visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null }
-
+              PanelSeparator { width: parent.width; visible: root.hw.aura === true }
               PanelSectionHeader {
                 width: parent.width
-                visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null
+                visible: root.hw.aura === true
                 foreground: Commons.Color.popups.text
-                text: root.t("graphicsReadings")
+                text: root.t("keyboardBrightness")
+              }
+              ButtonGroup {
+                visible: root.hw.aura === true
+                value: ["off", "low", "med", "high"][root.hw.keyboard ?? -1] ?? ""
+                options: ["off", "low", "med", "high"].map(value => ({ value, label: root.t(value) }))
+                onChanged: value => root.call(["keyboard", value], false)
+              }
+
+              PanelSeparator { width: parent.width; visible: root.hw.charge_limit != null }
+              PanelSectionHeader {
+                width: parent.width
+                visible: root.hw.battery != null && root.hw.charge_limit != null
+                foreground: Commons.Color.popups.text
+                text: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
+              }
+              LimitRow {
+                width: parent.width
+                label: root.t("charge")
+                unit: "%"
+                currentPrefix: root.t("currentValue")
+                applyLabel: root.applyLabel
+                limits: root.hw.charge_limit != null ? root.range(root.hw.charge_limit, 40, 100) : null
+                writable: root.hw.asusctl === true && !actions.running
+                onApply: value => root.call(["charge", value], false)
               }
               Button {
-                visible: root.hardwareState.gpu_available === true
-                text: root.t("readGpu")
-                focusable: true
+                visible: root.hw.charge_limit != null && root.hw.asusctl === true
+                text: root.t("chargeOnce")
                 bordered: true
-                enabled: !actions.running
-                onClicked: root.call(["gpu"], false)
-              }
-              Rectangle {
-                width: parent.width
-                visible: root.gpu.name !== undefined
-                implicitHeight: gpuReadout.implicitHeight + Style.spacing.md * 2
-                radius: Style.radii.sm
-                color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
-                border.width: 1
-                border.color: Style.borderFor(Commons.Color.popups.text)
-
-                Text {
-                  id: gpuReadout
-                  anchors.fill: parent
-                  anchors.margins: Style.spacing.md
-                  textFormat: Text.PlainText
-                  text: (root.gpu.name ?? "") + "\n" + root.t("gpuReadings")
-                    .arg(root.gpu.power == null ? "—" : root.reading(root.gpu.power, 1))
-                    .arg(root.gpu.temperature == null ? "—" : root.reading(root.gpu.temperature))
-                    .arg(root.gpu.clock == null ? "—" : root.reading(root.gpu.clock))
-                  wrapMode: Text.Wrap
-                  color: Commons.Color.popups.text
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
-                }
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-power")
-                unit: "W"
-                currentPrefix: root.t("currentValue")
-                applyLabel: root.applyLabel
-                limits: root.gpu.power_range
-                writable: root.writable
-                onApply: value => root.call(["gpu-power", value], true)
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-clock")
-                unit: "MHz"
-                currentPrefix: root.t("currentValue")
-                keyboardStep: 15
-                allowUnchanged: true
-                applyLabel: root.applyLabel
-                limits: root.gpu.clock_range
-                writable: root.writable
-                onApply: value => root.call(["gpu-clock", 210, value], true)
-              }
-              Flow {
-                width: parent.width
-                visible: root.gpu.name !== undefined
-                spacing: Style.spacing.sm
-                Button {
-                  text: root.t("resetPower")
-                  bordered: true
-                  focusable: true
-                  enabled: root.writable && root.gpu.default_limit != null
-                  onClicked: root.call(["gpu-power-reset"], true)
-                }
-                Button {
-                  text: root.t("resetClock")
-                  bordered: true
-                  focusable: true
-                  enabled: root.writable
-                  onClicked: root.call(["gpu-clock-reset"], true)
-                }
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("dynamic-boost")
-                unit: "W"
-                currentPrefix: root.t("currentValue")
-                applyLabel: root.applyLabel
-                limits: root.hw.dynamic_boost
-                writable: root.writable
-                onApply: value => root.call(["dynamic-boost", value], true)
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-temperature")
-                unit: "°C"
-                currentPrefix: root.t("currentValue")
-                applyLabel: root.applyLabel
-                limits: root.hw.gpu_temp_target
-                writable: root.writable
-                onApply: value => root.call(["gpu-temperature", value], true)
+                focusable: true
+                onClicked: root.call(["charge-once"], false)
               }
             }
 
@@ -1046,29 +983,107 @@ Panel {
                 writable: !actions.running && (!root.hardwareState.frequency_requires_root || root.writable)
                 onApply: value => root.call(["frequency", value], root.hardwareState.frequency_requires_root === true)
               }
-              PanelSeparator { width: parent.width }
+
+              PanelSeparator { width: parent.width; visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null }
+
               PanelSectionHeader {
                 width: parent.width
-                visible: root.hw.battery != null
+                visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null
                 foreground: Commons.Color.popups.text
-                text: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
+                text: root.t("graphicsReadings")
+              }
+              Button {
+                visible: root.hardwareState.gpu_available === true
+                text: root.t("readGpu")
+                focusable: true
+                bordered: true
+                enabled: !actions.running
+                onClicked: root.call(["gpu"], false)
+              }
+              Rectangle {
+                width: parent.width
+                visible: root.gpu.name !== undefined
+                implicitHeight: gpuReadout.implicitHeight + Style.spacing.md * 2
+                radius: Style.radii.sm
+                color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
+                border.width: 1
+                border.color: Style.borderFor(Commons.Color.popups.text)
+
+                Text {
+                  id: gpuReadout
+                  anchors.fill: parent
+                  anchors.margins: Style.spacing.md
+                  textFormat: Text.PlainText
+                  text: (root.gpu.name ?? "") + "\n" + root.t("gpuReadings")
+                    .arg(root.gpu.power == null ? "—" : root.reading(root.gpu.power, 1))
+                    .arg(root.gpu.temperature == null ? "—" : root.reading(root.gpu.temperature))
+                    .arg(root.gpu.clock == null ? "—" : root.reading(root.gpu.clock))
+                  wrapMode: Text.Wrap
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                }
               }
               LimitRow {
                 width: parent.width
-                label: root.t("charge")
-                unit: "%"
+                label: root.t("gpu-power")
+                unit: "W"
                 currentPrefix: root.t("currentValue")
                 applyLabel: root.applyLabel
-                limits: root.hw.charge_limit != null ? root.range(root.hw.charge_limit, 40, 100) : null
-                writable: root.hw.asusctl === true && !actions.running
-                onApply: value => root.call(["charge", value], false)
+                limits: root.gpu.power_range
+                writable: root.writable
+                onApply: value => root.call(["gpu-power", value], true)
               }
-              Button {
-                visible: root.hw.charge_limit != null && root.hw.asusctl === true
-                text: root.t("chargeOnce")
-                bordered: true
-                focusable: true
-                onClicked: root.call(["charge-once"], false)
+              LimitRow {
+                width: parent.width
+                label: root.t("gpu-clock")
+                unit: "MHz"
+                currentPrefix: root.t("currentValue")
+                keyboardStep: 15
+                allowUnchanged: true
+                applyLabel: root.applyLabel
+                limits: root.gpu.clock_range
+                writable: root.writable
+                onApply: value => root.call(["gpu-clock", 210, value], true)
+              }
+              Flow {
+                width: parent.width
+                visible: root.gpu.name !== undefined
+                spacing: Style.spacing.sm
+                Button {
+                  text: root.t("resetPower")
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable && root.gpu.default_limit != null
+                  onClicked: root.call(["gpu-power-reset"], true)
+                }
+                Button {
+                  text: root.t("resetClock")
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable
+                  onClicked: root.call(["gpu-clock-reset"], true)
+                }
+              }
+              LimitRow {
+                width: parent.width
+                label: root.t("dynamic-boost")
+                unit: "W"
+                currentPrefix: root.t("currentValue")
+                applyLabel: root.applyLabel
+                limits: root.hw.dynamic_boost
+                writable: root.writable
+                onApply: value => root.call(["dynamic-boost", value], true)
+              }
+              LimitRow {
+                width: parent.width
+                label: root.t("gpu-temperature")
+                unit: "°C"
+                currentPrefix: root.t("currentValue")
+                applyLabel: root.applyLabel
+                limits: root.hw.gpu_temp_target
+                writable: root.writable
+                onApply: value => root.call(["gpu-temperature", value], true)
               }
             }
           }
