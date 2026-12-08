@@ -378,6 +378,28 @@ Column {
       stageOnly: true
       onEdited: value => root.stagePower("nv_temp_target", value)
     }
+    LimitRow {
+      width: parent.width
+      visible: root.hardware.frequency != null
+      label: root.t("frequency")
+      hint: root.t("hintSystemCpuFreq")
+      unit: "MHz"
+      keyboardStep: 25
+      currentPrefix: root.t("currentValue")
+      hasCurrent: root.mode.cpu_freq_mhz != null
+      unsetLabel: root.t("choiceDefault")
+      limits: root.hardware.frequency ? {
+        min: Math.ceil(root.hardware.frequency.min / 1000),
+        max: Math.floor(root.hardware.frequency.max / 1000),
+        current: root.bounded(
+          root.mode.cpu_freq_mhz ?? Math.floor(root.hardware.frequency.max / 1000),
+          { min: Math.ceil(root.hardware.frequency.min / 1000), max: Math.floor(root.hardware.frequency.max / 1000) }
+        )
+      } : null
+      writable: root.editable
+      stageOnly: true
+      onEdited: value => root.stage("cpu_freq_mhz", value >= Math.floor(root.hardware.frequency.max / 1000) ? null : value)
+    }
   }
 
   // ===================== POWER LIMITS CARD =====================

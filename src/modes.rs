@@ -47,6 +47,7 @@ pub(crate) struct Mode {
     pub(crate) cpu_temp_floor_w: Option<u32>,
     pub(crate) cpu_boost: Option<String>,
     pub(crate) cpu_governor: Option<String>,
+    pub(crate) cpu_freq_mhz: Option<u32>,
     pub(crate) gpu_clock_max: Option<u32>,
     pub(crate) gpu_mode: Option<String>,
     pub(crate) display_refresh: Option<String>,
@@ -119,6 +120,9 @@ impl Mode {
             armoury_limit(name)
                 .ok_or_else(|| format!("{name}: firmware has no factory limit."))?
                 .check(*value)?;
+        }
+        if self.cpu_freq_mhz.is_some_and(|mhz| !(400..=8000).contains(&mhz)) {
+            return Err("Invalid CPU frequency ceiling.".into());
         }
         if self.gpu_clock_max.is_some_and(|mhz| !(crate::safety::GPU_CLOCK_MIN..=3500).contains(&mhz)) {
             return Err("Invalid GPU graphics clock limit.".into());
@@ -621,6 +625,11 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         if let Some(limit) = armoury_limit(name).filter(|limit| limit.min < limit.max) {
             set_armoury(name, value.clamp(limit.min, limit.max))?;
         }
+    }
+    if let Some(mhz) = mode.cpu_freq_mhz {
+        let _ = crate::set_frequency(mhz);
+    } else if let Some(limit) = crate::frequency_limits(&crate::policies()) {
+        let _ = crate::set_frequency(limit.max / 1000);
     }
     if let Some(ref gpu_target) = mode.gpu_mode {
         let _ = crate::gpu_modes::run(&["gpu-select", gpu_target]);

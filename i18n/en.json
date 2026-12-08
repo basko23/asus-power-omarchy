@@ -162,7 +162,7 @@
   "delete": "Delete",
   "specialKeys": "Special keys",
   "hintPerformanceMode": "Switches the ASUS ACPI platform profile and applies your saved fan curves, CPU boost, governor, temperature ceiling, and power limits for the selected mode.\n\n• Silent — minimal fan noise and lower power draw.\n• Balanced — daily work and moderate gaming.\n• Turbo — maximum cooling and power budget.",
-  "hintPerformanceModes": "Built-in profiles (Silent, Balanced, Turbo) are read-only firmware presets. Create a named copy of any mode to customize its fan curves, CPU policy, temperature target, and AC/battery power limits.",
+  "hintPerformanceModes": "All settings below (fan curves, CPU boost, governor, CPU frequency ceiling, temperature target, AC/battery power limits, GPU mode, display refresh, and Overdrive) are saved and applied specifically for the mode selected here.\n\nBuilt-in profiles (Silent, Balanced, Turbo) are read-only firmware presets — create a named copy to customize them.",
   "hintGpuMode": "Controls how the discrete NVIDIA GPU is powered and exposed to applications. Hover any mode button below for details.",
   "hintGpuEngine": "Selects the backend that manages GPU switching (only one service runs at a time):\n\n• Cardwire — eBPF filtering on Wayland. Enables instant Eco (0 W) without reboot and Smart mode for selected apps.\n• Supergfx — standard Omarchy daemon (Eco, Standard, Optimized).\n• Firmware — direct asus-armoury ACPI control without extra daemons.",
   "hintGpuEco": "Powers off the discrete NVIDIA GPU completely (~0 W) and runs everything on the integrated AMD GPU. Maximizes battery life and keeps the laptop cool and silent.",
