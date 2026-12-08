@@ -1,0 +1,8 @@
+/target/
+/smu/*.o
+/smu/*.ko
+/smu/*.mod
+/smu/*.mod.c
+/smu/.*.cmd
+/smu/Module.symvers
+/smu/modules.order

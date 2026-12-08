@@ -1,0 +1,18 @@
+[Unit]
+Description=ASUS Power profiles for Omarchy
+After=asusd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/asus-power-omarchy watch
+Restart=on-failure
+RestartSec=5s
+StateDirectory=asus-power-omarchy
+StateDirectoryMode=0755
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

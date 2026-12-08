@@ -1,0 +1,519 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+mod aura;
+mod daemon;
+mod gpu_modes;
+mod integration;
+mod keys;
+mod laptop;
+mod modes;
+mod profiles;
+mod safety;
+mod smu;
+mod thermal;
+
+use serde::Serialize;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::str;
+
+const CPUFREQ: &str = "/sys/devices/system/cpu/cpufreq";
+const ARMOURY: &str = "/sys/class/firmware-attributes/asus-armoury/attributes";
+const BOOST: &str = "/sys/devices/system/cpu/cpufreq/boost";
+const NVIDIA: &str = "/usr/bin/nvidia-smi";
+const RYZENADJ: &str = "/usr/bin/ryzenadj";
+const LOCAL_RYZENADJ: &str = "/usr/local/bin/ryzenadj";
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Debug, Serialize)]
+struct Limit {
+    current: u32,
+    min: u32,
+    max: u32,
+}
+
+impl Limit {
+    fn check(&self, value: u32) -> Result<()> {
+        if (self.min..=self.max).contains(&value) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Value {value} is outside {}–{}.",
+                self.min, self.max
+            ))
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Status {
+    frequency: Option<Limit>,
+    frequency_requires_root: bool,
+    cpu_temp: Option<f64>,
+    boost: Option<bool>,
+    governor: Option<String>,
+    governors: Vec<String>,
+    preference: Option<String>,
+    preferences: Vec<String>,
+    sustained: Option<Limit>,
+    short: Option<Limit>,
+    ryzenadj: bool,
+    gpu_available: bool,
+    privileged_helper: bool,
+    laptop: laptop::Laptop,
+    saved_profile: bool,
+    thermal_target: Option<u32>,
+    thermal_status: Option<serde_json::Value>,
+    gpu_state: serde_json::Value,
+    named_profiles: Vec<String>,
+    aura_profiles: Vec<profiles::KeyboardProfile>,
+    active_aura_profile: Option<String>,
+    keys: keys::KeyConfig,
+}
+
+#[derive(Serialize)]
+struct Gpu {
+    name: String,
+    power: Option<f64>,
+    power_limit: Option<f64>,
+    default_limit: Option<u32>,
+    power_range: Option<Limit>,
+    temperature: Option<f64>,
+    clock: Option<u32>,
+    max_clock: Option<u32>,
+    clock_range: Option<Limit>,
+}
+
+fn read<T: str::FromStr>(path: impl AsRef<Path>) -> Option<T> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn write_value(path: &Path, value: u32) -> Result<()> {
+    fs::write(path, format!("{value}\n"))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if read::<u32>(path) != Some(value) {
+        return Err(format!(
+            "{} did not retain the requested value.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn policies() -> Vec<PathBuf> {
+    fs::read_dir(CPUFREQ)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name.strip_prefix("policy")
+                    .is_some_and(|number| number.parse::<u32>().is_ok())
+            })
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn frequency_limits(paths: &[PathBuf]) -> Option<Limit> {
+    let limits = paths
+        .iter()
+        .map(|path| {
+            Some(Limit {
+                current: read(path.join("scaling_max_freq"))?,
+                min: read(path.join("scaling_min_freq"))?,
+                max: read(path.join("cpuinfo_max_freq"))?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let limit = Limit {
+        current: limits.iter().map(|limit| limit.current).max()?,
+        min: limits.iter().map(|limit| limit.min).max()?,
+        max: limits.iter().map(|limit| limit.max).min()?,
+    };
+    (limit.min <= limit.max).then_some(limit)
+}
+
+fn set_frequency(mhz: u32) -> Result<()> {
+    let paths = policies();
+    let limits = frequency_limits(&paths).ok_or("CPU frequency controls are unavailable.")?;
+    let khz = mhz.checked_mul(1000).ok_or("Invalid frequency.")?;
+    // The driver can report 3201000 kHz (3201 MHz) as its firmware ceiling.
+    limits.check(khz)?;
+    let previous = paths
+        .iter()
+        .map(|path| {
+            let path = path.join("scaling_max_freq");
+            let value =
+                read::<u32>(&path).ok_or("Cannot read the existing CPU frequency limit.")?;
+            Ok((path, value))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    for (index, (path, _)) in previous.iter().enumerate() {
+        if let Err(error) = write_value(path, khz) {
+            let failed = previous[..=index]
+                .iter()
+                .filter(|(path, original)| read(path) != Some(*original))
+                .filter(|(path, original)| write_value(path, *original).is_err())
+                .count();
+            return if failed == 0 {
+                Err(error)
+            } else {
+                Err(format!("{error} Could not restore {failed} CPU policies."))
+            };
+        }
+    }
+    Ok(())
+}
+
+fn cpu_setting(name: &str) -> Option<String> {
+    read(policies().first()?.join(name))
+}
+
+fn cpu_options(name: &str) -> Vec<String> {
+    cpu_setting(name)
+        .map(|options| options.split_whitespace().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn set_cpu_setting(name: &str, list: &str, value: &str) -> Result<()> {
+    let paths = policies();
+    if paths.is_empty()
+        || paths.iter().any(|path| {
+            !read::<String>(path.join(list))
+                .is_some_and(|options| options.split_whitespace().any(|option| option == value))
+        })
+    {
+        return Err("The CPU driver does not offer that choice for every policy.".into());
+    }
+    let previous: Vec<_> = paths
+        .iter()
+        .map(|path| {
+            let path = path.join(name);
+            let value = read::<String>(&path).ok_or("Cannot read the existing CPU policy.")?;
+            Ok((path, value))
+        })
+        .collect::<Result<_>>()?;
+    for (index, (path, _)) in previous.iter().enumerate() {
+        let result = fs::write(path, format!("{value}\n"));
+        if result.is_err() || read::<String>(path).as_deref() != Some(value) {
+            let failures = previous[..=index]
+                .iter()
+                .filter(|(path, original)| read::<String>(path).as_ref() != Some(original))
+                .filter(|(path, original)| fs::write(path, format!("{original}\n")).is_err())
+                .count();
+            return Err(format!(
+                "CPU driver rejected {value} for {}. Restoring previous policies failed for {failures}.",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn armoury_limit(name: &str) -> Option<Limit> {
+    let base = Path::new(ARMOURY).join(name);
+    let limit = Limit {
+        current: read(base.join("current_value"))?,
+        min: read(base.join("min_value"))?,
+        max: read(base.join("max_value"))?,
+    };
+    safety::firmware_range(name, limit, read(base.join("default_value"))?)
+}
+
+fn set_armoury(name: &str, watts: u32) -> Result<()> {
+    armoury_limit(name)
+        .ok_or("ASUS firmware does not expose this limit.")?
+        .check(watts)?;
+    write_value(&Path::new(ARMOURY).join(name).join("current_value"), watts)
+}
+
+fn cpu_temperature() -> Option<f64> {
+    fs::read_dir("/sys/class/hwmon")
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let path = entry.path();
+            let name = read::<String>(path.join("name"))?;
+            match name.as_str() {
+                "k10temp" | "coretemp" => {
+                    read::<i32>(path.join("temp1_input")).map(|v| f64::from(v) / 1000.0)
+                }
+                _ => None,
+            }
+        })
+}
+
+fn ryzenadj_path() -> Option<&'static str> {
+    [RYZENADJ, LOCAL_RYZENADJ]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+}
+
+fn command(program: &str, args: &[&str]) -> Result<String> {
+    let result = Command::new("/usr/bin/timeout")
+        .args(["--kill-after=2s", "8s", program])
+        .args(args)
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("LC_ALL", "C")
+        .current_dir("/")
+        .output()
+        .map_err(|error| format!("{program}: {error}"))?;
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    if result.status.success() {
+        return Ok(stdout.into_owned());
+    }
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let message = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
+    if message.is_empty() {
+        return Err(format!("{program}: {}", result.status));
+    }
+    Err(message.chars().take(350).collect())
+}
+
+fn status() -> Status {
+    Status {
+        frequency: frequency_limits(&policies()),
+        frequency_requires_root: policies().iter().any(|path| {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path.join("scaling_max_freq"))
+                .is_err()
+        }),
+        cpu_temp: cpu_temperature(),
+        boost: read::<u32>(BOOST).map(|value| value == 1),
+        governor: cpu_setting("scaling_governor"),
+        governors: cpu_options("scaling_available_governors"),
+        preference: cpu_setting("energy_performance_preference"),
+        preferences: cpu_options("energy_performance_available_preferences"),
+        sustained: armoury_limit("ppt_pl1_spl"),
+        short: armoury_limit("ppt_pl2_sppt"),
+        ryzenadj: ryzenadj_path().is_some(),
+        gpu_available: Path::new(NVIDIA).is_file()
+            && Path::new("/proc/driver/nvidia/gpus").is_dir(),
+        laptop: laptop::status(),
+        saved_profile: profiles::has_current(),
+        thermal_target: profiles::thermal_target(),
+        thermal_status: fs::read("/var/lib/asus-power-omarchy/thermal-status.json")
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok()),
+        gpu_state: gpu_modes::status(),
+        named_profiles: profiles::names(),
+        aura_profiles: profiles::aura_profiles(),
+        active_aura_profile: profiles::active_aura_profile(),
+        keys: keys::load_config(),
+        privileged_helper: Path::new("/usr/local/bin/asus-power-omarchy").is_file(),
+    }
+}
+
+fn watts(value: &str) -> Option<u32> {
+    let value = value.parse::<f64>().ok()?;
+    (value.is_finite() && (1.0..=1000.0).contains(&value)).then_some(value.floor() as u32)
+}
+
+fn gpu() -> Result<Gpu> {
+    let fields = command(
+        NVIDIA,
+        &[
+            "-i",
+            "0",
+            "--query-gpu=name,power.draw,enforced.power.limit,power.default_limit,power.min_limit,power.max_limit,temperature.gpu,clocks.current.graphics,clocks.max.graphics",
+            "--format=csv,noheader,nounits",
+        ],
+    )?;
+    let fields = fields.trim().split(',').map(str::trim).collect::<Vec<_>>();
+    let [
+        name,
+        power,
+        limit,
+        default,
+        min,
+        max,
+        temp,
+        clock,
+        max_clock,
+    ] = fields.as_slice()
+    else {
+        return Err("Unexpected output from NVIDIA driver.".into());
+    };
+    Ok(Gpu {
+        name: name.chars().take(96).collect(),
+        power: power.parse().ok(),
+        power_limit: limit.parse().ok(),
+        default_limit: watts(default),
+        power_range: watts(min).zip(watts(max)).zip(watts(default)).and_then(
+            |((min, max), default)| {
+                safety::gpu_power_range(watts(limit).unwrap_or(default), min, max, default)
+            },
+        ),
+        temperature: temp.parse().ok(),
+        clock: clock.parse().ok(),
+        max_clock: max_clock.parse().ok(),
+        clock_range: max_clock.parse().ok().and_then(safety::gpu_clock_range),
+    })
+}
+
+fn gpu_power(value: u32) -> Result<()> {
+    let gpu = gpu()?;
+    gpu.power_range
+        .ok_or("NVIDIA does not expose a power range.")?
+        .check(value)?;
+    command(NVIDIA, &["-i", "0", "--power-limit", &value.to_string()])?;
+    if gpu_limit_is(value)? {
+        Ok(())
+    } else {
+        Err("NVIDIA did not retain the requested power ceiling.".into())
+    }
+}
+
+fn gpu_limit_is(value: u32) -> Result<bool> {
+    Ok(gpu()?
+        .power_limit
+        .is_some_and(|limit| (limit - f64::from(value)).abs() < 0.1))
+}
+
+fn gpu_clock(min: u32, max: u32) -> Result<()> {
+    let range = gpu()?
+        .clock_range
+        .ok_or("NVIDIA does not expose a graphics clock range.")?;
+    if min != safety::GPU_CLOCK_MIN {
+        return Err("The minimum graphics clock must stay at the idle floor.".into());
+    }
+    range.check(max)?;
+    command(
+        NVIDIA,
+        &["-i", "0", "--lock-gpu-clocks", &format!("{min},{max}")],
+    )?;
+    Ok(())
+}
+
+fn ryzen_limit(kind: &str, value: u32) -> Result<()> {
+    let tool = ryzenadj_path().ok_or("RyzenAdj is not installed.")?;
+    let (option, label) = match kind {
+        "ryzen-slow" | "ryzen-fast" => {
+            let (rail, option, label) = if kind == "ryzen-slow" {
+                ("ppt_pl1_spl", "--slow-limit", "PPT LIMIT SLOW")
+            } else {
+                ("ppt_pl2_sppt", "--fast-limit", "PPT LIMIT FAST")
+            };
+            armoury_limit(rail)
+                .ok_or("Firmware has no factory power limit for this setting.")?
+                .check(value)?;
+            (format!("{option}={}", value * 1000), label)
+        }
+        "ryzen-temp"
+            if (u32::from(safety::CPU_TEMP_MIN)..=u32::from(safety::CPU_TEMP_MAX))
+                .contains(&value) =>
+        {
+            (format!("--tctl-temp={value}"), "THM LIMIT CORE")
+        }
+        _ => {
+            return Err(format!(
+                "CPU target must be {}–{} °C.",
+                safety::CPU_TEMP_MIN,
+                safety::CPU_TEMP_MAX
+            ));
+        }
+    };
+    let output = command(tool, &[&option, "--info"])?;
+    if !output.contains("Successfully set")
+        || !ryzen_value(&output, label)
+            .is_some_and(|current| (current - f64::from(value)).abs() < 0.1)
+    {
+        return Err("RyzenAdj did not verify the requested setting.".into());
+    }
+    Ok(())
+}
+
+fn ryzen_value(output: &str, label: &str) -> Option<f64> {
+    output.lines().find_map(|line| {
+        let mut fields = line.split('|').skip(1);
+        (fields.next()?.trim() == label).then_some(())?;
+        fields.next()?.trim().parse().ok()
+    })
+}
+
+fn number(value: &str) -> Result<u32> {
+    value
+        .parse()
+        .map_err(|_| "Expected an unsigned integer.".into())
+}
+
+fn json<T: Serialize>(value: T) -> Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string(&value).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
+fn run(args: &[&str]) -> Result<()> {
+    match args {
+        ["status"] => json(status()),
+        ["integrate", "enable"] => integration::set_enabled(true),
+        ["integrate", "disable"] => integration::set_enabled(false),
+        ["gpu"] => json(gpu()?),
+        ["frequency", value] => set_frequency(number(value)?),
+        ["boost", value @ ("0" | "1")] => write_value(Path::new(BOOST), number(value)?),
+        ["governor", value] => set_cpu_setting("scaling_governor", "scaling_available_governors", value),
+        ["preference", value] => set_cpu_setting("energy_performance_preference", "energy_performance_available_preferences", value),
+        ["sustained", value] => set_armoury("ppt_pl1_spl", number(value)?),
+        ["short", value] => set_armoury("ppt_pl2_sppt", number(value)?),
+        ["fast", value] => set_armoury("ppt_pl3_fppt", number(value)?),
+        ["apu-ppt", value] => set_armoury("ppt_apu_sppt", number(value)?),
+        ["platform-ppt", value] => set_armoury("ppt_platform_sppt", number(value)?),
+        ["dynamic-boost", value] => set_armoury("nv_dynamic_boost", number(value)?),
+        ["gpu-temperature", value] => set_armoury("nv_temp_target", number(value)?),
+        ["gpu-power", value] => gpu_power(number(value)?),
+        ["gpu-power-reset"] => gpu_power(gpu()?.default_limit.ok_or("NVIDIA does not report a default power ceiling.")?),
+        ["gpu-clock", min, max] => gpu_clock(number(min)?, number(max)?),
+        ["gpu-clock-reset"] => command(NVIDIA, &["-i", "0", "--reset-gpu-clocks"]).map(|_| ()),
+        [kind @ ("ryzen-slow" | "ryzen-fast" | "ryzen-temp"), value] => ryzen_limit(kind, number(value)?),
+        _ => laptop::run(args).or_else(|| modes::run(args)).or_else(|| gpu_modes::run(args)).or_else(|| keys::run(args)).or_else(|| profiles::run(args)).unwrap_or_else(|| Err("Usage: asus-power-omarchy status|gpu|frequency|boost|sustained|short|gpu-power|gpu-power-reset|gpu-clock|gpu-clock-reset|ryzen-slow|ryzen-fast|ryzen-temp".into())),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_values_outside_firmware_range() {
+        let limit = Limit {
+            current: 80,
+            min: 65,
+            max: 80,
+        };
+        assert!(limit.check(65).is_ok());
+        assert!(limit.check(35).is_err());
+        assert!(limit.check(81).is_err());
+    }
+
+    #[test]
+    fn unavailable_nvidia_power_is_not_a_zero_limit() {
+        assert_eq!(watts("[N/A]"), None);
+        assert_eq!(watts("NaN"), None);
+        assert_eq!(watts("80.00"), Some(80));
+    }
+}

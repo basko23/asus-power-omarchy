@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.basko23.asus-power",
+  "name": "ASUS Power",
+  "version": "0.1.0",
+  "author": "basko23",
+  "license": "GPL-3.0-only",
+  "description": "CPU and NVIDIA GPU power controls for ASUS laptops.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "ASUS Power",
+    "description": "Adjust processor and graphics power from the bar.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -1,0 +1,971 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Mode model and application order ported from ASUS Power by Yusuf Yonturk.
+
+use crate::{
+    Result, armoury_limit, integration, json, laptop, read, set_armoury, set_cpu_setting,
+    write_value,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const STATE: &str = "/var/lib/asus-power-omarchy/modes.json";
+const BALANCED: u8 = 0;
+const TURBO: u8 = 1;
+const SILENT: u8 = 2;
+const MAX_MODES: u8 = 20;
+const DEFAULT_TEMP: u8 = 96;
+const FANS: [&str; 3] = ["cpu", "gpu", "mid"];
+pub(crate) const PPT: [&str; 5] = [
+    "ppt_pl1_spl",
+    "ppt_pl2_sppt",
+    "ppt_pl3_fppt",
+    "ppt_apu_sppt",
+    "ppt_platform_sppt",
+];
+const NV: [&str; 2] = ["nv_dynamic_boost", "nv_temp_target"];
+
+pub(crate) type Curve = [u8; 16];
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Mode {
+    pub(crate) base: u8,
+    name: String,
+    fans_apply: bool,
+    power_apply: bool,
+    fan_cpu: Option<Curve>,
+    fan_gpu: Option<Curve>,
+    fan_mid: Option<Curve>,
+    ppt: BTreeMap<String, u32>,
+    ppt_battery: BTreeMap<String, u32>,
+    nv: BTreeMap<String, u32>,
+    pub(crate) cpu_temp: Option<u8>,
+    pub(crate) cpu_temp_floor_w: Option<u32>,
+    pub(crate) cpu_boost: Option<String>,
+    pub(crate) cpu_governor: Option<String>,
+}
+
+fn mode_name(value: &str) -> Result<&str> {
+    let name = value.trim();
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+        return Err("Enter a mode name with 1–40 printable characters.".into());
+    }
+    Ok(name)
+}
+
+fn require_custom(id: u8) -> Result<()> {
+    if id < 3 {
+        return Err("Built-in modes are read-only. Add a named copy to customize one.".into());
+    }
+    Ok(())
+}
+
+impl Mode {
+    fn new(base: u8, name: &str) -> Self {
+        Self {
+            base,
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
+    fn validate(&mut self, base: u8) -> Result<()> {
+        self.base = base;
+        self.name = mode_name(&self.name)?.into();
+        if self.cpu_temp == Some(DEFAULT_TEMP) {
+            self.cpu_temp = None;
+        }
+        if self.cpu_temp.is_some_and(|temp| {
+            !(crate::safety::CPU_TEMP_MIN..=crate::safety::CPU_TEMP_MAX).contains(&temp)
+        }) {
+            return Err(format!(
+                "CPU target must be {}–{} °C.",
+                crate::safety::CPU_TEMP_MIN,
+                crate::safety::CPU_TEMP_MAX
+            ));
+        }
+        if let Some(floor) = self.cpu_temp_floor_w {
+            armoury_limit(PPT[0])
+                .ok_or("The CPU power floor is unavailable.")?
+                .check(floor)?;
+        }
+        if self.cpu_boost.as_deref().is_some_and(|value| {
+            !matches!(
+                value,
+                "default" | "disabled" | "efficient" | "balanced" | "aggressive" | "max"
+            )
+        }) || self
+            .cpu_governor
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "default" | "powersave" | "performance"))
+        {
+            return Err("Invalid CPU policy.".into());
+        }
+        if self.ppt.keys().any(|key| !PPT.contains(&key.as_str()))
+            || self.ppt_battery.keys().any(|key| !PPT.contains(&key.as_str()))
+            || self.nv.keys().any(|key| !NV.contains(&key.as_str()))
+        {
+            return Err("Unknown mode power attribute.".into());
+        }
+        for (name, value) in self.ppt.iter().chain(&self.ppt_battery).chain(&self.nv) {
+            armoury_limit(name)
+                .ok_or_else(|| format!("{name}: firmware has no factory limit."))?
+                .check(*value)?;
+        }
+        for curve in [&mut self.fan_cpu, &mut self.fan_gpu, &mut self.fan_mid]
+            .into_iter()
+            .flatten()
+        {
+            *curve = fix_curve(*curve);
+        }
+        Ok(())
+    }
+
+    fn hardware_matches(&self, other: &Self) -> bool {
+        let mut comparable = self.clone();
+        comparable.name.clone_from(&other.name);
+        comparable.cpu_temp = other.cpu_temp;
+        comparable.cpu_temp_floor_w = other.cpu_temp_floor_w;
+        &comparable == other
+    }
+
+    pub(crate) fn power(&self) -> impl Iterator<Item = (&str, u32)> {
+        let on_battery = laptop::ac() == Some(false);
+        self.ppt
+            .iter()
+            .map(move |(name, &value)| {
+                let chosen = if on_battery {
+                    self.ppt_battery.get(name).copied().unwrap_or(value)
+                } else {
+                    value
+                };
+                (name.as_str(), chosen)
+            })
+            .chain(
+                self.ppt_battery
+                    .iter()
+                    .filter(move |(name, _)| on_battery && !self.ppt.contains_key(name.as_str()))
+                    .map(|(name, &value)| (name.as_str(), value)),
+            )
+            .chain(self.nv.iter().map(|(name, &value)| (name.as_str(), value)))
+            .filter(|(name, _)| self.power_apply || *name == "nv_temp_target")
+    }
+
+    fn curve(&self, fan: &str) -> Option<Curve> {
+        match fan {
+            "cpu" => self.fan_cpu,
+            "gpu" => self.fan_gpu,
+            "mid" => self.fan_mid,
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Modes {
+    pub(crate) mode: u8,
+    pub(crate) mode_ac: u8,
+    pub(crate) mode_battery: u8,
+    pub(crate) modes: BTreeMap<u8, Mode>,
+}
+
+impl Default for Modes {
+    fn default() -> Self {
+        Self {
+            mode: BALANCED,
+            mode_ac: TURBO,
+            mode_battery: SILENT,
+            modes: [
+                (SILENT, Mode::new(SILENT, "Silent")),
+                (BALANCED, Mode::new(BALANCED, "Balanced")),
+                (TURBO, Mode::new(TURBO, "Turbo")),
+            ]
+            .into(),
+        }
+    }
+}
+
+impl Modes {
+    fn get(&self, id: u8) -> Result<&Mode> {
+        self.modes
+            .get(&id)
+            .ok_or_else(|| format!("No such mode: {id}"))
+    }
+
+    fn unique_name(&self, name: &str, except: Option<u8>) -> Result<String> {
+        let name = mode_name(name)?;
+        let folded = name.to_lowercase();
+        if self
+            .modes
+            .iter()
+            .any(|(id, mode)| Some(*id) != except && mode.name.to_lowercase() == folded)
+        {
+            return Err("A mode with this name already exists.".into());
+        }
+        Ok(name.into())
+    }
+
+    fn free_slot(&self) -> Option<u8> {
+        (3..MAX_MODES).find(|id| !self.modes.contains_key(id))
+    }
+
+    fn add(&mut self, source: u8, name: &str) -> Result<u8> {
+        let template = self.get(source)?.clone();
+        let name = self.unique_name(name, None)?;
+        let id = self.free_slot().ok_or("At most 17 custom modes.")?;
+        self.modes.insert(id, Mode { name, ..template });
+        Ok(id)
+    }
+
+    fn restore_presets(&mut self) -> Result<()> {
+        for (id, preset) in Self::default().modes {
+            let Some(mut old) = self.modes.insert(id, preset.clone()) else {
+                continue;
+            };
+            if old == preset {
+                continue;
+            }
+            // Older versions let users edit built-ins, including when every custom slot was full.
+            let slot = (3..=u8::MAX)
+                .find(|slot| !self.modes.contains_key(slot))
+                .ok_or("No room to preserve the previous built-in settings.")?;
+            old.name = (0..=self.modes.len())
+                .map(|suffix| match suffix {
+                    0 => format!("{} (previous)", preset.name),
+                    _ => format!("{} (previous {})", preset.name, suffix + 1),
+                })
+                .find_map(|name| self.unique_name(&name, None).ok())
+                .ok_or("Could not name the mode with the previous built-in settings.")?;
+            old.base = preset.base;
+            self.modes.insert(slot, old);
+            for active in [&mut self.mode, &mut self.mode_ac, &mut self.mode_battery] {
+                if *active == id {
+                    *active = slot;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, id: u8) -> Result<()> {
+        require_custom(id)?;
+        self.get(id)?;
+        self.modes.remove(&id);
+        for mode in [&mut self.mode, &mut self.mode_ac, &mut self.mode_battery] {
+            if *mode == id {
+                *mode = BALANCED;
+            }
+        }
+        Ok(())
+    }
+
+    fn ordered(&self) -> Vec<u8> {
+        [SILENT, BALANCED, TURBO]
+            .into_iter()
+            .chain(self.modes.keys().copied().filter(|id| *id >= 3))
+            .collect()
+    }
+
+    pub(crate) fn source(&self, ac: bool) -> u8 {
+        if ac { self.mode_ac } else { self.mode_battery }
+    }
+
+    fn assign(
+        &mut self,
+        id: u8,
+        source_ac: bool,
+        current_ac: bool,
+        apply_active: impl FnOnce(&Mode) -> Result<()>,
+    ) -> Result<()> {
+        let mode = self.get(id)?;
+        if source_ac == current_ac {
+            apply_active(mode)?;
+            self.mode = id;
+        }
+        if source_ac {
+            self.mode_ac = id;
+        } else {
+            self.mode_battery = id;
+        }
+        Ok(())
+    }
+
+    fn select(&mut self, id: u8, ac: bool) -> Result<()> {
+        self.get(id)?;
+        self.mode = id;
+        if ac {
+            self.mode_ac = id;
+        } else {
+            self.mode_battery = id;
+        }
+        Ok(())
+    }
+}
+
+fn current_base() -> u8 {
+    match read::<String>(laptop::PLATFORM).as_deref() {
+        Some("quiet" | "low-power") => SILENT,
+        Some("performance") => TURBO,
+        _ => BALANCED,
+    }
+}
+
+pub(crate) fn profile(base: u8) -> &'static str {
+    match base {
+        SILENT => "quiet",
+        TURBO => "performance",
+        _ => "balanced",
+    }
+}
+
+fn mode_for_profile(profile: &str) -> Option<u8> {
+    match profile {
+        "power-saver" => Some(SILENT),
+        "balanced" => Some(BALANCED),
+        "performance" => Some(TURBO),
+        _ => None,
+    }
+}
+
+fn initial() -> Modes {
+    let mut db = Modes::default();
+    let base = current_base();
+    db.mode = base;
+    let on_ac = laptop::ac().unwrap_or(true);
+    db.mode_ac = laptop::remembered_profile("ac")
+        .as_deref()
+        .and_then(mode_for_profile)
+        .unwrap_or(if on_ac { base } else { db.mode_ac });
+    db.mode_battery = laptop::remembered_profile("battery")
+        .as_deref()
+        .and_then(mode_for_profile)
+        .unwrap_or(if on_ac { db.mode_battery } else { base });
+    db
+}
+
+pub(crate) fn load() -> Result<Option<Modes>> {
+    match fs::read(STATE) {
+        Ok(data) => {
+            let mut db: Modes = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
+            db.restore_presets()?;
+            Ok(Some(db))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{STATE}: {error}")),
+    }
+}
+
+pub(crate) fn lock() -> Result<File> {
+    let dir = Path::new(STATE).parent().expect("fixed path");
+    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("mode.lock"))
+        .map_err(|error| error.to_string())?;
+    file.lock().map_err(|error| error.to_string())?;
+    Ok(file)
+}
+
+pub(crate) fn save(db: &Modes) -> Result<()> {
+    integration::atomic(
+        Path::new(STATE),
+        &serde_json::to_vec_pretty(db).map_err(|error| error.to_string())?,
+    )
+}
+
+fn edit<T>(update: impl FnOnce(&mut Modes) -> Result<T>) -> Result<T> {
+    let _guard = lock()?;
+    let mut db = load()?.unwrap_or_else(initial);
+    let response = update(&mut db)?;
+    save(&db)?;
+    Ok(response)
+}
+
+fn summary(db: &Modes) -> serde_json::Value {
+    let modes = db.ordered().into_iter().filter_map(|id| {
+        let mode = db.modes.get(&id)?;
+        Some(serde_json::json!({ "id": id, "name": mode.name, "base": mode.base, "builtin": id < 3 }))
+    }).collect::<Vec<_>>();
+    serde_json::json!({ "mode": db.mode, "modes": modes, "mode_ac": db.mode_ac,
+        "mode_battery": db.mode_battery })
+}
+
+pub(crate) fn status() -> Result<serde_json::Value> {
+    Ok(summary(&load()?.unwrap_or_else(initial)))
+}
+
+pub(crate) fn fix_curve(curve: Curve) -> Curve {
+    crate::safety::guarded_curve(curve)
+}
+
+fn factory(base: u8, fan: &str) -> Curve {
+    // The fallback curves in ASUS Power's asus-power/fans.py.
+    match (base, fan) {
+        (TURBO, "gpu") => [
+            30, 63, 68, 72, 76, 80, 84, 98, 22, 31, 38, 45, 57, 71, 85, 95,
+        ],
+        (TURBO, _) => [
+            30, 63, 68, 72, 76, 80, 84, 98, 17, 26, 34, 41, 52, 67, 81, 90,
+        ],
+        (SILENT, "gpu") => [30, 49, 59, 66, 71, 80, 90, 100, 0, 0, 4, 17, 27, 35, 40, 45],
+        (SILENT, _) => [30, 49, 59, 66, 71, 80, 90, 100, 0, 0, 3, 12, 20, 28, 34, 41],
+        (_, "gpu") => [
+            58, 61, 64, 68, 72, 77, 81, 98, 12, 22, 29, 31, 38, 45, 52, 74,
+        ],
+        (_, _) => [
+            58, 61, 64, 68, 72, 77, 81, 98, 8, 17, 22, 26, 34, 41, 48, 69,
+        ],
+    }
+}
+
+fn mode_detail(db: &Modes, id: u8) -> Result<serde_json::Value> {
+    let mode = db.get(id)?;
+    let fan_curves = FANS
+        .into_iter()
+        .map(|fan| {
+            (
+                fan,
+                fix_curve(mode.curve(fan).unwrap_or_else(|| factory(mode.base, fan))),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let attrs = PPT
+        .into_iter()
+        .chain(NV)
+        .filter_map(|attr| armoury_limit(attr).map(|limit| (attr, limit)))
+        .collect::<BTreeMap<_, _>>();
+    Ok(
+        serde_json::json!({"id":id, "mode":mode, "curves":fan_curves,"attrs":attrs,
+        "safety": {"cpu_temp_min":crate::safety::CPU_TEMP_MIN, "cpu_temp_max":crate::safety::CPU_TEMP_MAX,
+            "fan_temp_min":crate::safety::FAN_TEMP_MIN, "fan_full_temp":crate::safety::FAN_FULL_TEMP,
+            "fan_min_duty":crate::safety::FAN_MIN_DUTY, "fan_ramp_start":crate::safety::FAN_RAMP_START}}),
+    )
+}
+
+pub(crate) fn boost(mode: &Mode) -> bool {
+    mode.cpu_boost.as_deref() != Some("disabled")
+}
+
+pub(crate) fn epp(mode: &Mode) -> &'static str {
+    match mode.cpu_boost.as_deref() {
+        Some("disabled" | "efficient") => "power",
+        Some("balanced") => "balance_power",
+        Some("aggressive") => "balance_performance",
+        Some("max") => "performance",
+        _ => match mode.base {
+            SILENT => "power",
+            TURBO => "performance",
+            _ => "balance_performance",
+        },
+    }
+}
+
+pub(crate) fn policy(governor: &str, boost: bool, epp: &str) -> Result<()> {
+    let governors = crate::cpu_options("scaling_available_governors");
+    let governor = if governor == "default" {
+        ["schedutil", "powersave"]
+            .into_iter()
+            .find(|candidate| governors.iter().any(|value| value == candidate))
+    } else {
+        Some(governor)
+    };
+    if let Some(governor) = governor {
+        set_cpu_setting("scaling_governor", "scaling_available_governors", governor)?;
+    }
+    if Path::new(crate::BOOST).exists() {
+        write_value(Path::new(crate::BOOST), u32::from(boost))?;
+    }
+    if governor != Some("performance") {
+        let available = crate::cpu_options("energy_performance_available_preferences");
+        if let Some(epp) = [
+            epp,
+            "balance_power",
+            "balance_performance",
+            "default",
+            "performance",
+            "power",
+        ]
+        .into_iter()
+        .find(|candidate| available.iter().any(|value| value == candidate))
+        {
+            set_cpu_setting(
+                "energy_performance_preference",
+                "energy_performance_available_preferences",
+                epp,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn fan_hwmon() -> Option<PathBuf> {
+    fs::read_dir("/sys/class/hwmon")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| read::<String>(path.join("name")).as_deref() == Some("asus_custom_fan_curve"))
+}
+
+fn current_factory(fan: &str) -> Option<Curve> {
+    let hwmon = fan_hwmon()?;
+    let index = FANS.iter().position(|&value| value == fan)? + 1;
+    let mut curve = [0; 16];
+    fs::write(hwmon.join(format!("pwm{index}_enable")), b"3\n").ok()?;
+    for p in 1..=8 {
+        curve[p - 1] = read(hwmon.join(format!("pwm{index}_auto_point{p}_temp")))?;
+        let pwm: u16 = read(hwmon.join(format!("pwm{index}_auto_point{p}_pwm")))?;
+        curve[p + 7] = ((pwm.min(255) * 100 + 127) / 255) as u8;
+    }
+    Some(curve)
+}
+
+fn write_fan(fan: &str, curve: Option<Curve>) -> Result<()> {
+    let index = FANS
+        .iter()
+        .position(|&value| value == fan)
+        .ok_or("Unknown fan.")?
+        + 1;
+    let Some(hwmon) = fan_hwmon() else {
+        return Ok(());
+    };
+    let enable = hwmon.join(format!("pwm{index}_enable"));
+    if !enable.exists() {
+        return Ok(());
+    }
+    let Some(curve) = curve else {
+        return write_value(&enable, 2);
+    };
+    let curve = fix_curve(curve);
+    // Keep firmware in control until the complete, validated curve is present.
+    write_value(&enable, 2)?;
+    for point in 0..8 {
+        write_value(
+            &hwmon.join(format!("pwm{index}_auto_point{}_temp", point + 1)),
+            u32::from(curve[point]),
+        )?;
+        let pwm = (u32::from(curve[point + 8]) * 255).div_ceil(100);
+        write_value(
+            &hwmon.join(format!("pwm{index}_auto_point{}_pwm", point + 1)),
+            pwm,
+        )?;
+    }
+    write_value(&enable, 1)
+}
+
+pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
+    if switch_platform && current_base() != mode.base {
+        let power_profile = if mode.base == SILENT {
+            "power-saver"
+        } else {
+            profile(mode.base)
+        };
+        if crate::command("/usr/bin/powerprofilesctl", &["set", power_profile]).is_err()
+            || current_base() != mode.base
+        {
+            let path = Path::new(laptop::PLATFORM);
+            fs::write(path, format!("{}\n", profile(mode.base)))
+                .map_err(|error| error.to_string())?;
+        }
+        if current_base() != mode.base {
+            return Err("Firmware did not retain the selected platform profile.".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let requires_fans = read::<String>("/sys/class/dmi/id/board_name").is_some_and(|board| {
+        [
+            "GA402X", "GU604", "G513", "G713R", "G713P", "GU605", "GA605", "G634J", "G834J",
+            "G614J", "G814J", "FX507V", "FX507Z", "FX608", "FA608P", "G614F", "G614R", "G733",
+            "H7606",
+        ]
+        .iter()
+        .any(|part| board.contains(part))
+    });
+    let thermal_enabled = mode.cpu_temp.is_some_and(|temp| temp < DEFAULT_TEMP);
+    for fan in FANS {
+        let curve = if mode.fans_apply || requires_fans && (mode.power_apply || thermal_enabled) {
+            Some(fix_curve(fix_curve(
+                mode.curve(fan).unwrap_or_else(|| factory(mode.base, fan)),
+            )))
+        } else {
+            None
+        };
+        write_fan(fan, curve)?;
+    }
+    let power = mode.power().collect::<Vec<_>>();
+    if !power.is_empty() {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    for (name, value) in power {
+        if let Some(limit) = armoury_limit(name).filter(|limit| limit.min < limit.max) {
+            set_armoury(name, value.clamp(limit.min, limit.max))?;
+        }
+    }
+    policy(
+        mode.cpu_governor.as_deref().unwrap_or("default"),
+        boost(mode),
+        epp(mode),
+    )
+}
+
+fn id(value: &str) -> Result<u8> {
+    value.parse().map_err(|_| "Invalid mode ID.".into())
+}
+
+pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
+    Some(match args {
+        ["mode-share", value] | ["mode-share", value, "current" | "ac" | "battery"] => id(value)
+            .and_then(|id| {
+                let db = load()?.unwrap_or_else(initial);
+                let base = db.get(id)?.base;
+                let name = if base == SILENT {
+                    "power-saver"
+                } else {
+                    profile(base)
+                };
+                let source = match args.get(2) {
+                    Some(&"ac") => "ac",
+                    Some(&"battery") => "battery",
+                    _ if laptop::ac() == Some(false) => "battery",
+                    _ => "ac",
+                };
+                laptop::remember_profile(source, name)
+            }),
+        ["mode-list"] => status().and_then(json),
+        ["mode-get", value] => id(value)
+            .and_then(|id| mode_detail(&load()?.unwrap_or_else(initial), id))
+            .and_then(json),
+        ["mode-factory", value] | ["mode-factory", value, "firmware"] => id(value).and_then(|id| {
+            let _guard = if args.len() == 3 {
+                require_custom(id)?;
+                Some(lock()?)
+            } else {
+                None
+            };
+            let db = load()?.unwrap_or_else(initial);
+            let mode = db.get(id)?;
+            let firmware = args.len() == 3 && current_base() == mode.base && fan_hwmon().is_some();
+            let curves = FANS
+                .into_iter()
+                .map(|fan| {
+                    (
+                        fan,
+                        fix_curve(if firmware {
+                            current_factory(fan).unwrap_or_else(|| factory(mode.base, fan))
+                        } else {
+                            factory(mode.base, fan)
+                        }),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            if firmware {
+                apply(db.get(db.mode)?, false)?;
+            }
+            json(curves)
+        }),
+        ["mode-add", _] => Err("Give the new mode a name.".into()),
+        ["mode-add", value, name] => id(value)
+            .and_then(|id| {
+                mode_name(name)?;
+                edit(|db| db.add(id, name))
+            })
+            .and_then(|id| json(serde_json::json!({ "mode": id }))),
+        ["mode-remove", value] => id(value).and_then(|id| {
+            require_custom(id)?;
+            edit(|db| {
+                let current = db.mode;
+                db.remove(id)?;
+                if current == id {
+                    let mode = db.get(db.mode)?;
+                    apply(mode, true)?;
+                }
+                Ok(())
+            })
+        }),
+        ["mode-select", value]
+        | ["mode-select", value, "current" | "ac" | "battery"]
+        | ["mode-select", value, "current" | "ac" | "battery", _, _] => id(value).and_then(|id| {
+            let current = laptop::ac().unwrap_or(true);
+            let source = match args.get(2) {
+                Some(&"ac") => true,
+                Some(&"battery") => false,
+                _ => current,
+            };
+            let _guard = lock()?;
+            let mut db = if let Some(db) = load()? {
+                db
+            } else {
+                let mut db = initial();
+                if let [_, _, _, ac, battery] = args {
+                    let ac = self::id(ac)?;
+                    let battery = self::id(battery)?;
+                    if ac < 3 && battery < 3 {
+                        db.mode_ac = ac;
+                        db.mode_battery = battery;
+                    }
+                }
+                db
+            };
+            db.assign(id, source, current, |mode| apply(mode, true))?;
+            save(&db)
+        }),
+        ["mode-cycle"] | ["mode-cycle", "back"] => edit(|db| {
+            let options = db.ordered();
+            let index = options.iter().position(|id| id == &db.mode).unwrap_or(0);
+            let step = if args.len() == 2 {
+                options.len() - 1
+            } else {
+                1
+            };
+            let id = options[(index + step) % options.len()];
+            apply(db.get(id)?, true)?;
+            db.select(id, laptop::ac().unwrap_or(true))
+        }),
+        ["mode-update", value, data] => id(value).and_then(|id| {
+            require_custom(id)?;
+            if data.len() > 12000 {
+                return Err("Mode data is too large.".into());
+            }
+            let mut mode = serde_json::from_str::<Mode>(data).map_err(|error| error.to_string())?;
+            edit(|db| {
+                let previous = db.get(id)?;
+                mode.validate(previous.base)?;
+                mode.name = db.unique_name(&mode.name, Some(id))?;
+                if db.mode == id {
+                    let hardware_changed = !previous.hardware_matches(&mode);
+                    if hardware_changed {
+                        apply(&mode, true)?;
+                    }
+                }
+                db.modes.insert(id, mode);
+                Ok(())
+            })
+        }),
+        _ => return None,
+    })
+}
+
+fn uptime() -> Option<f64> {
+    fs::read_to_string("/proc/uptime")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn watch_loop() -> Result<()> {
+    let mut observed = None;
+    let mut controller: Option<crate::thermal::Controller> = None;
+    let mut applied: Option<(u8, Mode)> = None;
+    let mut next_retry = std::time::Instant::now();
+    let mut previous_uptime = uptime();
+    let mut pending_source = None;
+    while !crate::daemon::stopping() {
+        let current_uptime = uptime();
+        let resumed = previous_uptime
+            .zip(current_uptime)
+            .is_some_and(|(old, now)| now - old > 9.0);
+        previous_uptime = current_uptime;
+        if resumed {
+            observed = None;
+            if let Some(previous) = controller.take() {
+                previous.restore(false);
+            }
+        }
+        if let Some(mut db) = load()? {
+            let _guard = lock()?;
+            // Reload after locking so a new Apply cannot be overwritten by this tick.
+            if let Some(current) = load()? {
+                db = current;
+            }
+            let now = std::time::Instant::now();
+            let ac = laptop::ac().unwrap_or(true);
+            let base = current_base();
+            let ac_changed = observed.is_some_and(|(last_ac, _)| last_ac != ac);
+            if ac_changed && pending_source.is_none_or(|(source, _)| source != ac) {
+                pending_source = Some((ac, now));
+            }
+            if ac_changed
+                && pending_source
+                    .is_some_and(|(_, since)| now.duration_since(since) < Duration::from_secs(2))
+            {
+                drop(_guard);
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+            if !ac_changed {
+                pending_source = None;
+            }
+            if observed.is_none_or(|(last_ac, _)| last_ac != ac) && now >= next_retry {
+                let id = db.source(ac);
+                if let Some(previous) = controller.take() {
+                    previous.restore(true);
+                }
+                match db
+                    .get(id)
+                    .and_then(|mode| apply(mode, true).map(|()| mode.clone()))
+                {
+                    Ok(mode) => {
+                        db.mode = id;
+                        save(&db)?;
+                        controller = crate::thermal::Controller::new(&mode, now);
+                        applied = Some((id, mode));
+                        observed = Some((ac, current_base()));
+                    }
+                    Err(error) => {
+                        eprintln!("Could not restore the mode for the power source: {error}");
+                        next_retry = now + Duration::from_secs(15);
+                    }
+                }
+            } else if observed
+                .is_some_and(|(last_ac, last_base)| last_ac == ac && last_base != base)
+            {
+                if let Some(previous) = controller.take() {
+                    previous.restore(false);
+                }
+                let id = if db.get(db.mode).is_ok_and(|mode| mode.base == base) {
+                    db.mode
+                } else {
+                    base
+                };
+                db.select(id, ac)?;
+                let mode = db.get(id)?.clone();
+                apply(&mode, false)?;
+                save(&db)?;
+                controller = crate::thermal::Controller::new(&mode, now);
+                applied = Some((id, mode));
+                observed = Some((ac, current_base()));
+            } else if observed.is_some_and(|(last_ac, _)| last_ac == ac) {
+                let mode = db.get(db.mode)?;
+                if applied
+                    .as_ref()
+                    .is_none_or(|(id, previous)| *id != db.mode || previous != mode)
+                {
+                    if let Some(previous) = controller.take() {
+                        previous.restore(
+                            applied.as_ref().is_some_and(|(id, old)| {
+                                id == &db.mode && old.hardware_matches(mode)
+                            }),
+                        );
+                    }
+                    controller = crate::thermal::Controller::new(mode, now);
+                    applied = Some((db.mode, mode.clone()));
+                }
+            }
+            if let Some(controller) = controller.as_mut() {
+                controller.tick(now);
+                let runtime =
+                    serde_json::to_vec(&controller.status()).map_err(|error| error.to_string())?;
+                integration::atomic(
+                    Path::new("/var/lib/asus-power-omarchy/thermal-status.json"),
+                    &runtime,
+                )?;
+            } else if Path::new("/var/lib/asus-power-omarchy/thermal-status.json").exists() {
+                let _ = fs::remove_file("/var/lib/asus-power-omarchy/thermal-status.json");
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if let Some(controller) = controller {
+        controller.restore(true);
+    }
+    let _ = fs::remove_file("/var/lib/asus-power-omarchy/thermal-status.json");
+    Ok(())
+}
+
+pub(crate) fn watch() {
+    while !crate::daemon::stopping() {
+        if let Err(error) = watch_loop() {
+            eprintln!("ASUS Power modes: {error}");
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assigning_inactive_battery_preserves_the_ac_mode_and_skips_hardware() {
+        let mut db = Modes::default();
+        db.select(TURBO, true).unwrap();
+        db.assign(BALANCED, false, true, |_| {
+            panic!("inactive source must not apply")
+        })
+        .unwrap();
+        assert_eq!(db.mode, TURBO);
+        assert_eq!(db.source(true), TURBO);
+        assert_eq!(db.source(false), BALANCED);
+    }
+
+    #[test]
+    fn assigning_active_ac_applies_only_that_source() {
+        let mut db = Modes::default();
+        db.assign(BALANCED, true, true, |mode| {
+            assert_eq!(mode.base, BALANCED);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(db.mode, BALANCED);
+        assert_eq!(db.source(true), BALANCED);
+        assert_eq!(db.source(false), SILENT);
+    }
+
+    #[test]
+    fn built_ins_are_read_only_and_named_copies_require_a_unique_name() {
+        let mut db = Modes::default();
+        for id in 0..3 {
+            assert!(require_custom(id).is_err());
+        }
+        assert!(db.add(SILENT, "   ").is_err());
+        assert!(db.add(SILENT, "sILent").is_err());
+        let custom = db.add(SILENT, " Battery cool ").unwrap();
+        assert_eq!(db.get(custom).unwrap().name, "Battery cool");
+        assert!(db.add(TURBO, "battery cool").is_err());
+    }
+
+    #[test]
+    fn an_edited_legacy_preset_is_preserved_as_a_custom_mode() {
+        let mut db = Modes::default();
+        db.modes.get_mut(&SILENT).unwrap().cpu_temp = Some(79);
+        db.mode_battery = SILENT;
+        db.restore_presets().unwrap();
+        assert_eq!(db.get(SILENT).unwrap().cpu_temp, None);
+        let custom = db.get(db.mode_battery).unwrap();
+        assert_eq!(custom.base, SILENT);
+        assert_eq!(custom.cpu_temp, Some(79));
+        assert_eq!(custom.name, "Silent (previous)");
+    }
+
+    #[test]
+    fn clone_and_delete_preserve_source_assignments_with_asus_power_fallback() {
+        let mut db = Modes::default();
+        let id = db.add(TURBO, "Quiet games").unwrap();
+        assert_eq!(id, 3);
+        assert_eq!(db.get(id).unwrap().base, TURBO);
+        assert_eq!(db.ordered(), [SILENT, BALANCED, TURBO, 3]);
+        db.select(id, false).unwrap();
+        db.remove(id).unwrap();
+        assert_eq!(db.source(false), BALANCED);
+        assert_eq!(db.mode, BALANCED);
+        assert!(db.remove(BALANCED).is_err());
+    }
+
+    #[test]
+    fn curves_are_monotonic_and_keep_the_final_point_safe_to_100_c() {
+        let curve = fix_curve([30, 20, 45, 50, 68, 72, 80, 82, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(curve[1], 30);
+        assert_eq!(curve[14], 70);
+        assert_eq!(curve[15], 100);
+        assert!(curve[8..].windows(2).all(|p| p[0] <= p[1]));
+    }
+}
