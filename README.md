@@ -23,6 +23,10 @@ curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/qui
 
 ## Screenshots
 
+### Live Omarchy Theme Integration (`Tokyo Night` · `Catppuccin Latte` · `Gruvbox` · `Nord`)
+
+![Themes Showcase](docs/screenshots/themes.png)
+
 | Overview | Fans & Dust Purge |
 | :---: | :---: |
 | ![Overview](docs/screenshots/overview.png) | ![Fans](docs/screenshots/fans.png) |
