@@ -636,63 +636,36 @@ Panel {
                 accentColor: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
 
                 headerRight: [
-                  Rectangle {
+                  Row {
                     anchors.verticalCenter: parent.verticalCenter
-                    implicitWidth: enginePills.implicitWidth + Style.space(8)
-                    implicitHeight: Style.space(24)
-                    radius: Style.cornerRadius
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
-                    border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                    spacing: Style.space(5)
 
-                    Row {
-                      id: enginePills
-                      anchors.centerIn: parent
-                      spacing: Style.space(4)
-
-                      Repeater {
-                        model: [{ value: "firmware", label: "FW" }]
-                          .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
-                          .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
-                        delegate: Rectangle {
-                          required property var modelData
-                          readonly property bool active: (root.hardwareState.gpu_state?.engine ?? "") === modelData.value
-                          implicitWidth: pillText.implicitWidth + Style.space(10)
-                          implicitHeight: Style.space(18)
-                          radius: Math.max(0, Style.cornerRadius - 2)
-                          color: active
-                            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
-                            : (pillMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : "transparent")
-                          border.width: active ? 1 : 0
-                          border.color: Commons.Color.accent
-
-                          Text {
-                            id: pillText
-                            anchors.centerIn: parent
-                            text: modelData.label
-                            textFormat: Text.PlainText
-                            color: active ? Commons.Color.accent : Commons.Color.popups.text
-                            opacity: active ? 1.0 : 0.72
-                            font.family: Style.font.family
-                            font.pixelSize: Math.max(9, Style.font.caption - 1)
-                            font.bold: active
-                          }
-                          MouseArea {
-                            id: pillMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            enabled: root.writable
-                            cursorShape: root.writable ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: if (!active) root.call(["gpu-engine", modelData.value], true)
-                          }
+                    Rectangle {
+                      width: Style.space(7)
+                      height: Style.space(7)
+                      radius: width / 2
+                      anchors.verticalCenter: parent.verticalCenter
+                      color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
+                    }
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                      text: {
+                        const rt = root.hardwareState.gpu_state?.runtime
+                        const live = root.hardwareState.gpu_live
+                        if (rt === "active" && live) {
+                          return root.t("gpuReadings")
+                            .arg(live.power == null ? "—" : root.reading(live.power, 1))
+                            .arg(live.temperature == null ? "—" : root.reading(live.temperature))
+                            .arg(live.clock == null ? "—" : root.reading(live.clock))
                         }
+                        return rt === "suspended" ? "D3cold · 0 W" : "Eco · 0 W"
                       }
                     }
-                  },
-                  InfoHint {
-                    anchors.verticalCenter: parent.verticalCenter
-                    title: root.t("gpuEngine")
-                    hint: root.t("hintGpuEngine")
                   }
                 ]
 
@@ -737,64 +710,64 @@ Panel {
                 }
 
                 Rectangle {
+                  id: engineBar
                   width: parent.width
-                  implicitHeight: gpuLiveRow.implicitHeight + Style.spacing.xs * 2
+                  implicitHeight: Style.space(26)
                   radius: Style.cornerRadius
                   color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04)
                   border.width: 1
-                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
 
-                    RowLayout {
-                      id: gpuLiveRow
-                      anchors.fill: parent
-                      anchors.margins: Style.spacing.xs
-                      spacing: Style.spacing.xs
+                  HoverHandler {
+                    onHoveredChanged: {
+                      if (hovered) root.setHint(root.t("gpuEngine"), root.t("hintGpuEngine"), engineBar)
+                      else root.clearHint(engineBar)
+                    }
+                  }
 
-                      Rectangle {
-                        width: Style.space(7)
-                        height: Style.space(7)
-                        radius: width / 2
-                        color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
-                      }
+                  RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: Style.space(3)
+                    spacing: Style.space(3)
 
-                      Text {
+                    Repeater {
+                      model: [{ value: "firmware", label: "Firmware" }]
+                        .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
+                        .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
+                      delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool active: (root.hardwareState.gpu_state?.engine ?? "") === modelData.value
                         Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        color: Commons.Color.popups.text
-                        opacity: 0.82
-                        font.family: Style.font.family
-                        font.pixelSize: Style.font.caption
-                        text: {
-                          const rt = root.hardwareState.gpu_state?.runtime
-                          const live = root.hardwareState.gpu_live
-                          if (rt === "active" && live) {
-                            return (live.name ?? "NVIDIA GPU").replace(/^NVIDIA GeForce /i, "")
-                          }
-                          if (rt === "suspended") return root.t("gpuStatusSleeping")
-                          return root.t("gpuStatusOff")
-                        }
-                      }
+                        Layout.preferredWidth: 1
+                        Layout.fillHeight: true
+                        radius: Math.max(0, Style.cornerRadius - 2)
+                        color: active
+                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                          : (pillMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : "transparent")
+                        border.width: active ? 1 : 0
+                        border.color: Commons.Color.accent
 
-                      Text {
-                        textFormat: Text.PlainText
-                        color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
-                        font.family: Style.font.family
-                        font.pixelSize: Style.font.caption
-                        font.bold: true
-                        text: {
-                          const rt = root.hardwareState.gpu_state?.runtime
-                          const live = root.hardwareState.gpu_live
-                          if (rt === "active" && live) {
-                            return root.t("gpuReadings")
-                              .arg(live.power == null ? "—" : root.reading(live.power, 1))
-                              .arg(live.temperature == null ? "—" : root.reading(live.temperature))
-                              .arg(live.clock == null ? "—" : root.reading(live.clock))
-                          }
-                          return "0 W"
+                        Text {
+                          anchors.centerIn: parent
+                          text: modelData.label
+                          textFormat: Text.PlainText
+                          color: active ? Commons.Color.accent : Commons.Color.popups.text
+                          opacity: active ? 1.0 : 0.72
+                          font.family: Style.font.family
+                          font.pixelSize: Style.font.caption
+                          font.bold: active
+                        }
+                        MouseArea {
+                          id: pillMouse
+                          anchors.fill: parent
+                          hoverEnabled: true
+                          enabled: root.writable
+                          cursorShape: root.writable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                          onClicked: if (!active) root.call(["gpu-engine", modelData.value], true)
                         }
                       }
                     }
+                  }
                 }
               }
 
