@@ -286,6 +286,8 @@ Column {
       Dropdown {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
+        rowHeight: Style.space(28)
+        popupRowHeight: Style.space(26)
         label: root.t("cpuBoost")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
@@ -304,6 +306,8 @@ Column {
       Dropdown {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
+        rowHeight: Style.space(28)
+        popupRowHeight: Style.space(26)
         label: root.t("cpuGovernor")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
@@ -484,6 +488,8 @@ Column {
       Dropdown {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
+        rowHeight: Style.space(28)
+        popupRowHeight: Style.space(26)
         label: root.t("gpuMode")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
@@ -501,6 +507,8 @@ Column {
       Dropdown {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
+        rowHeight: Style.space(28)
+        popupRowHeight: Style.space(26)
         label: root.t("display")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
@@ -517,6 +525,8 @@ Column {
       Dropdown {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
+        rowHeight: Style.space(28)
+        popupRowHeight: Style.space(26)
         label: "Overdrive"
         enabled: root.editable
         opacity: enabled ? 1 : 0.55

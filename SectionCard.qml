@@ -4,12 +4,13 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Visually distinct settings block with a themed surface, crisp border,
-// optional header title, right-side control slot, and Victoria-style hover tooltip.
+// Visually distinct settings block with a themed surface, left accent bar,
+// crisp border, optional header controls, and Victoria-style hover tooltip.
 Rectangle {
   id: root
   property string title: ""
   property string hint: ""
+  property color accentColor: Commons.Color.accent
   default property alias body: bodyColumn.data
   property alias headerRight: rightSlot.data
 
@@ -19,7 +20,7 @@ Rectangle {
   color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.055)
   border.width: 1
   border.color: titleMouse.containsMouse && root.hint !== ""
-    ? Commons.Color.accent
+    ? root.accentColor
     : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
 
   Behavior on border.color { ColorAnimation { duration: Style.duration(120) } }
@@ -40,17 +41,32 @@ Rectangle {
 
       Item {
         Layout.fillWidth: true
-        implicitHeight: Math.max(titleRow.implicitHeight, Style.space(20))
+        implicitHeight: Math.max(titleRow.implicitHeight, Style.space(22))
 
         Row {
           id: titleRow
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.spacing.xs
 
-          PanelSectionHeader {
+          Rectangle {
+            visible: root.title !== ""
+            width: Style.space(3)
+            height: Style.space(13)
+            radius: Style.space(2)
             anchors.verticalCenter: parent.verticalCenter
-            foreground: Commons.Color.popups.text
+            color: root.accentColor
+            opacity: 0.85
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
             text: root.title
+            color: Commons.Color.popups.text
+            opacity: 0.92
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
           }
 
           InfoHint {

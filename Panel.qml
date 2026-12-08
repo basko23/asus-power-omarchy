@@ -302,18 +302,30 @@ Panel {
   }
 
   component MetricTile: Rectangle {
+    id: tileRoot
     property string label: ""
     property string badge: ""
     property string value: ""
     property string subtext: ""
+    property color tone: Commons.Color.accent
     property bool accentValue: false
     Layout.fillWidth: true
     Layout.preferredWidth: 1
     implicitHeight: tileColumn.implicitHeight + Style.spacing.sm * 2
     radius: Style.cornerRadius
-    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+    color: Qt.rgba(tone.r, tone.g, tone.b, 0.08)
     border.width: 1
-    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+    border.color: Qt.rgba(tone.r, tone.g, tone.b, 0.28)
+
+    Rectangle {
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      height: Style.space(2)
+      radius: Style.cornerRadius
+      color: tileRoot.tone
+      opacity: 0.75
+    }
 
     ColumnLayout {
       id: tileColumn
@@ -331,15 +343,16 @@ Panel {
           textFormat: Text.PlainText
           elide: Text.ElideRight
           color: Commons.Color.popups.text
-          opacity: 0.72
+          opacity: 0.78
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
+          font.bold: true
         }
         Text {
           visible: tileRoot.badge !== ""
           text: tileRoot.badge
           textFormat: Text.PlainText
-          color: Commons.Color.accent
+          color: tileRoot.tone
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           font.bold: true
@@ -350,7 +363,7 @@ Panel {
         text: tileRoot.value
         textFormat: Text.PlainText
         elide: Text.ElideRight
-        color: tileRoot.accentValue ? Commons.Color.accent : Commons.Color.popups.text
+        color: tileRoot.accentValue ? tileRoot.tone : Commons.Color.popups.text
         font.family: Style.font.family
         font.pixelSize: Style.font.subtitle
         font.bold: true
@@ -367,7 +380,6 @@ Panel {
         font.pixelSize: Style.font.caption
       }
     }
-    id: tileRoot
   }
 
   KeyboardPanel {
@@ -483,13 +495,20 @@ Panel {
 
                 MetricTile {
                   label: "CPU"
+                  tone: (root.hardwareState.cpu_temp ?? 0) >= 82 ? Commons.Color.urgent : Commons.Color.accent
                   badge: root.hardwareState.cpu_load != null ? root.reading(root.hardwareState.cpu_load) + "%" : ""
                   value: root.hardwareState.cpu_temp != null ? root.reading(root.hardwareState.cpu_temp) + " °C" : "—"
                   subtext: root.hw.fan_rpms?.cpu != null ? root.reading(root.hw.fan_rpms.cpu) + " RPM" : ""
-                  accentValue: (root.hardwareState.cpu_temp ?? 0) >= 80
+                  accentValue: (root.hardwareState.cpu_temp ?? 0) >= 82
                 }
                 MetricTile {
                   label: "GPU"
+                  tone: {
+                    const rt = root.hardwareState.gpu_state?.runtime
+                    if (rt !== "active") return "#4ade80"
+                    if ((root.hardwareState.gpu_live?.temperature ?? 0) >= 80) return Commons.Color.urgent
+                    return "#38bdf8"
+                  }
                   badge: {
                     const rt = root.hardwareState.gpu_state?.runtime
                     const live = root.hardwareState.gpu_live
@@ -516,10 +535,13 @@ Panel {
                 }
                 MetricTile {
                   label: root.hw.ac === false ? root.t("battery") : root.t("ac")
+                  tone: root.hw.ac === false
+                    ? ((root.hw.battery ?? 100) <= 20 ? Commons.Color.urgent : "#f59e0b")
+                    : "#4ade80"
                   badge: root.hw.battery != null ? root.reading(root.hw.battery) + "%" : ""
                   value: root.hardwareState.total_power_w != null ? root.reading(root.hardwareState.total_power_w, 1) + " W" : "—"
                   subtext: root.activeModeName
-                  accentValue: root.hw.ac === true
+                  accentValue: false
                 }
               }
 
@@ -578,12 +600,14 @@ Panel {
                 width: parent.width
                 title: root.t("gpuMode")
                 hint: root.t("hintGpuMode")
+                accentColor: root.hardwareState.gpu_state?.runtime === "active" ? "#38bdf8" : "#4ade80"
 
                 headerRight: [
                   Dropdown {
                     showLabel: false
-                    width: Style.space(126)
-                    rowHeight: Style.space(26)
+                    width: Style.space(104)
+                    rowHeight: Style.space(24)
+                    popupRowHeight: Style.space(26)
                     enabled: root.writable
                     opacity: enabled ? 1 : 0.55
                     value: root.hardwareState.gpu_state?.engine ?? ""
@@ -644,52 +668,57 @@ Panel {
                   border.width: 1
                   border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
 
-                  RowLayout {
-                    id: gpuLiveRow
-                    anchors.fill: parent
-                    anchors.margins: Style.spacing.xs
-                    spacing: Style.spacing.sm
+                    RowLayout {
+                      id: gpuLiveRow
+                      anchors.fill: parent
+                      anchors.margins: Style.spacing.xs
+                      spacing: Style.spacing.xs
 
-                    Text {
-                      Layout.fillWidth: true
-                      textFormat: Text.PlainText
-                      elide: Text.ElideRight
-                      color: Commons.Color.popups.text
-                      opacity: 0.78
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.caption
-                      text: {
-                        const rt = root.hardwareState.gpu_state?.runtime
-                        const live = root.hardwareState.gpu_live
-                        if (rt === "active" && live) {
-                          return (live.name ?? "NVIDIA GPU").replace(/^NVIDIA GeForce /i, "")
+                      Rectangle {
+                        width: Style.space(7)
+                        height: Style.space(7)
+                        radius: width / 2
+                        color: root.hardwareState.gpu_state?.runtime === "active" ? "#38bdf8" : "#4ade80"
+                      }
+
+                      Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Commons.Color.popups.text
+                        opacity: 0.82
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                        text: {
+                          const rt = root.hardwareState.gpu_state?.runtime
+                          const live = root.hardwareState.gpu_live
+                          if (rt === "active" && live) {
+                            return (live.name ?? "NVIDIA GPU").replace(/^NVIDIA GeForce /i, "")
+                          }
+                          if (rt === "suspended") return root.t("gpuStatusSleeping")
+                          return root.t("gpuStatusOff")
                         }
-                        if (rt === "suspended") return root.t("gpuStatusSleeping")
-                        return root.t("gpuStatusOff")
+                      }
+
+                      Text {
+                        textFormat: Text.PlainText
+                        color: root.hardwareState.gpu_state?.runtime === "active" ? "#38bdf8" : "#4ade80"
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                        text: {
+                          const rt = root.hardwareState.gpu_state?.runtime
+                          const live = root.hardwareState.gpu_live
+                          if (rt === "active" && live) {
+                            return root.t("gpuReadings")
+                              .arg(live.power == null ? "—" : root.reading(live.power, 1))
+                              .arg(live.temperature == null ? "—" : root.reading(live.temperature))
+                              .arg(live.clock == null ? "—" : root.reading(live.clock))
+                          }
+                          return "0 W"
+                        }
                       }
                     }
-
-                    Text {
-                      textFormat: Text.PlainText
-                      color: root.hardwareState.gpu_state?.runtime === "active"
-                        ? Commons.Color.accent : Commons.Color.popups.text
-                      opacity: root.hardwareState.gpu_state?.runtime === "active" ? 1.0 : 0.72
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                      text: {
-                        const rt = root.hardwareState.gpu_state?.runtime
-                        const live = root.hardwareState.gpu_live
-                        if (rt === "active" && live) {
-                          return root.t("gpuReadings")
-                            .arg(live.power == null ? "—" : root.reading(live.power, 1))
-                            .arg(live.temperature == null ? "—" : root.reading(live.temperature))
-                            .arg(live.clock == null ? "—" : root.reading(live.clock))
-                        }
-                        return "0 W"
-                      }
-                    }
-                  }
                 }
               }
 
@@ -697,6 +726,7 @@ Panel {
                 width: parent.width
                 title: root.t("display")
                 hint: root.t("hintDisplay")
+                accentColor: "#a78bfa"
 
                 headerRight: [
                   Text {
@@ -761,6 +791,7 @@ Panel {
                 visible: root.hw.aura === true
                 title: root.t("keyboardBrightness")
                 hint: root.t("hintKeyboardBrightness")
+                accentColor: "#f472b6"
 
                 RowLayout {
                   width: parent.width
@@ -790,6 +821,7 @@ Panel {
                 visible: root.hw.charge_limit != null
                 title: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
                 hint: root.t("hintBatteryCharge")
+                accentColor: "#4ade80"
 
                 headerRight: [
                   Button {
@@ -838,6 +870,8 @@ Panel {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 2
                     showLabel: false
+                    rowHeight: Style.space(28)
+                    popupRowHeight: Style.space(26)
                     value: root.effect
                     options: (root.hw.aura_modes ?? []).concat(
                       (root.hw.aura_modes ?? []).includes("static") ? ["temperature", "battery", "power", "gpu"] : []
@@ -849,6 +883,8 @@ Panel {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     showLabel: false
+                    rowHeight: Style.space(28)
+                    popupRowHeight: Style.space(26)
                     value: root.auraSpeed
                     options: [
                       { value: "slow", label: root.t("speedSlow") },
@@ -1039,6 +1075,8 @@ Panel {
                   Dropdown {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
+                    rowHeight: Style.space(28)
+                    popupRowHeight: Style.space(26)
                     label: root.t("rogKey")
                     enabled: root.writable
                     opacity: enabled ? 1 : 0.55
@@ -1053,6 +1091,8 @@ Panel {
                   Dropdown {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
+                    rowHeight: Style.space(28)
+                    popupRowHeight: Style.space(26)
                     label: root.t("fanKey")
                     enabled: root.writable
                     opacity: enabled ? 1 : 0.55
@@ -1081,6 +1121,8 @@ Panel {
                 Dropdown {
                   Layout.fillWidth: true
                   Layout.preferredWidth: 1
+                  rowHeight: Style.space(28)
+                  popupRowHeight: Style.space(26)
                   label: root.t("pluggedIn") + (root.hw.ac === true ? " · " + root.t("inUse") : "")
                   enabled: !actions.running
                   value: String(root.catalog.mode_ac ?? "")
@@ -1092,6 +1134,8 @@ Panel {
                 Dropdown {
                   Layout.fillWidth: true
                   Layout.preferredWidth: 1
+                  rowHeight: Style.space(28)
+                  popupRowHeight: Style.space(26)
                   label: root.t("onBattery") + (root.hw.ac === false ? " · " + root.t("inUse") : "")
                   enabled: !actions.running
                   value: String(root.catalog.mode_battery ?? "")
