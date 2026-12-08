@@ -84,7 +84,7 @@ Panel {
   }
   function modeIcon(m) {
     if (m?.icon) return m.icon
-    return ["󰾅", "󱐋", "󰌪"][m?.base ?? 0] ?? root.icon
+    return ["󰾅", "", "󰌪"][m?.base ?? 0] ?? root.icon
   }
   readonly property string activeModeIcon: {
     const modes = catalog.modes ?? []
