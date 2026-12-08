@@ -9,13 +9,27 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ---
 
-## Install (Pinned Commit, Build From Source)
+## Install / Update / Uninstall
 
-Replace `<40-char-commit-sha>` with the verified commit SHA shown on Omarchy Plugin Marketplace (or a release commit) and run:
+### Install (`v1.0.6`)
 
-```bash
-git clone https://github.com/basko23/asus-power-omarchy.git && cd asus-power-omarchy && git checkout --detach <40-char-commit-sha> && ./install.sh user && ./install.sh system && omarchy-restart-shell
+```sh
+git clone https://github.com/basko23/asus-power-omarchy.git && cd asus-power-omarchy && git checkout --detach 07021d840c3b35faea2107811a0e2ae520aba86e && ./install.sh user && ./install.sh system && omarchy-restart-shell
 ```
+
+### Update
+
+```sh
+cd asus-power-omarchy && git fetch origin && git checkout --detach 07021d840c3b35faea2107811a0e2ae520aba86e && ./install.sh user && ./install.sh system && omarchy-restart-shell
+```
+
+### Uninstall (Restores Pre-Install State Automatically)
+
+```sh
+cd asus-power-omarchy && ./install.sh uninstall
+```
+
+*(Or remove via **Omarchy Plugin Settings** / `omarchy plugin remove io.github.basko23.asus-power` — the background daemon detects removal within 15 seconds, restores `/var/lib/asus-power-omarchy/baseline.json`, removes plugin-installed packages, and cleans up the systemd service, Polkit rule, and state automatically.)*
 
 > Requires Rust (`cargo`). `./install.sh user` builds the release binary locally from the checked-out commit and installs the Omarchy plugin (`io.github.basko23.asus-power`); `./install.sh system` verifies a clean detached-`HEAD` checkout, rebuilds and checks the embedded binary SHA, and installs the root helper, systemd daemon, and scoped Polkit rule.
 >
@@ -87,27 +101,6 @@ Designed for any Linux ASUS laptop exposing standard kernel interfaces (`asus-nb
 - **Thermal & Fan Safety:** fan curves are clamped to safe monotonic ramps reaching 100% duty at critical temperatures; SMU thermal limits are clamped to 75–95 °C.
 
 ---
-
-## Update & Uninstall
-
-### Update (Pinned Commit)
-
-Fetch upstream commits and check out the exact 40-character commit SHA you reviewed before rebuilding and reinstalling:
-
-```bash
-cd asus-power-omarchy && git fetch origin && git checkout --detach <new-40-char-commit-sha> && ./install.sh user && ./install.sh system && omarchy-restart-shell
-```
-
-### Complete Uninstall (Restores Pre-Install State Automatically)
-
-Remove the plugin either through **Omarchy Plugin Settings** (`omarchy plugin remove io.github.basko23.asus-power`) or directly via:
-
-```bash
-cd asus-power-omarchy
-./install.sh uninstall
-```
-
-> In both cases, ASUS Power restores the exact hardware state captured before installation (`/var/lib/asus-power-omarchy/baseline.json`: power/platform profile, CPU governor, Boost, EPP, frequency ceiling, PCIe ASPM, Overdrive, and automatic firmware fan control), removes any optional packages (`asusctl`, `cardwire`, `supergfxctl`) that were installed by the plugin itself (leaving pre-existing packages untouched), and cleans up the systemd daemon, Polkit rules, `/var/lib/asus-power-omarchy`, `AQ_DRM_DEVICES`, and `~/.local/share/asus-power-omarchy`. When removed via Omarchy settings, the background daemon detects the removal within 15 seconds, performs the full restore & cleanup, and exits cleanly.
 
 ## License
 
