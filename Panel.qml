@@ -112,7 +112,8 @@ Panel {
     operation = args[0]
     operationArgs = args
     show("working", false, "")
-    actions.command = (rootAction ? ["/usr/bin/pkexec", rootTool] : [localTool]).concat(args.map(String))
+    const tool = operation === "system-install" ? localTool : rootTool
+    actions.command = (rootAction ? ["/usr/bin/pkexec", tool] : [localTool]).concat(args.map(String))
     actions.running = true
   }
   function assignMode(mode, source) {
@@ -470,7 +471,7 @@ Panel {
 
               SectionCard {
                 width: parent.width
-                visible: root.hardwareState.privileged_helper === true && root.hardwareState.polkit_configured === false
+                visible: root.hardwareState.privileged_helper === false || root.hardwareState.polkit_configured === false
                 title: root.t("polkitTitle")
                 hint: root.t("hintPolkit")
 
@@ -480,8 +481,8 @@ Panel {
                     bordered: true
                     selected: true
                     focusable: true
-                    enabled: root.writable
-                    onClicked: root.call(["polkit-install"], true)
+                    enabled: !actions.running
+                    onClicked: root.call(["system-install"], true)
                   }
                 ]
               }

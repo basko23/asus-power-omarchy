@@ -27,8 +27,10 @@ const RYZENADJ: &str = "/usr/bin/ryzenadj";
 const LOCAL_RYZENADJ: &str = "/usr/local/bin/ryzenadj";
 const POLKIT_ACTION: &str = "/usr/share/polkit-1/actions/io.github.basko23.asus-power.policy";
 const POLKIT_RULE: &str = "/etc/polkit-1/rules.d/50-asus-power-omarchy.rules";
+const SERVICE_PATH: &str = "/etc/systemd/system/asus-power-omarchy.service";
 const POLKIT_ACTION_XML: &str = include_str!("../polkit/io.github.basko23.asus-power.policy");
 const POLKIT_RULE_JS: &str = include_str!("../polkit/50-asus-power-omarchy.rules");
+const SERVICE_UNIT: &str = include_str!("../asus-power-omarchy.service");
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -484,6 +486,34 @@ fn run(args: &[&str]) -> Result<()> {
         ["gpu-clock", min, max] => gpu_clock(number(min)?, number(max)?),
         ["gpu-clock-reset"] => command(NVIDIA, &["-i", "0", "--reset-gpu-clocks"]).map(|_| ()),
         [kind @ ("ryzen-slow" | "ryzen-fast" | "ryzen-temp"), value] => ryzen_limit(kind, number(value)?),
+        ["system-install"] => {
+            let exe = env::current_exe().map_err(|e| e.to_string())?;
+            let target = Path::new("/usr/local/bin/asus-power-omarchy");
+            if exe != target {
+                let tmp = Path::new("/usr/local/bin/.asus-power-omarchy.tmp");
+                fs::copy(&exe, tmp).map_err(|e| e.to_string())?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(tmp, fs::Permissions::from_mode(0o755))
+                        .map_err(|e| e.to_string())?;
+                }
+                fs::rename(tmp, target).map_err(|e| e.to_string())?;
+            }
+            fs::write(SERVICE_PATH, SERVICE_UNIT).map_err(|e| e.to_string())?;
+            if let Some(parent) = Path::new(POLKIT_ACTION).parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            if let Some(parent) = Path::new(POLKIT_RULE).parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::write(POLKIT_ACTION, POLKIT_ACTION_XML).map_err(|e| e.to_string())?;
+            fs::write(POLKIT_RULE, POLKIT_RULE_JS).map_err(|e| e.to_string())?;
+            let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
+            let _ = command("/usr/bin/systemctl", &["enable", "--now", "asus-power-omarchy.service"]);
+            let _ = command("/usr/bin/systemctl", &["restart", "asus-power-omarchy.service"]);
+            Ok(())
+        }
         ["polkit-install"] => {
             if let Some(parent) = Path::new(POLKIT_ACTION).parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
