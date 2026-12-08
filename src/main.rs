@@ -69,6 +69,7 @@ struct Status {
     ryzenadj: bool,
     gpu_available: bool,
     privileged_helper: bool,
+    helper_outdated: bool,
     polkit_configured: bool,
     laptop: laptop::Laptop,
     saved_profile: bool,
@@ -319,6 +320,13 @@ fn status() -> Status {
         active_aura_profile: profiles::active_aura_profile(),
         keys: keys::load_config(),
         privileged_helper: Path::new("/usr/local/bin/asus-power-omarchy").is_file(),
+        helper_outdated: {
+            let root_path = Path::new("/usr/local/bin/asus-power-omarchy");
+            match (env::current_exe().ok().and_then(|p| fs::read(p).ok()), fs::read(root_path).ok()) {
+                (Some(local), Some(root)) => local != root,
+                _ => false,
+            }
+        },
         polkit_configured: Path::new(POLKIT_ACTION).is_file(),
     }
 }

@@ -471,13 +471,15 @@ Panel {
 
               SectionCard {
                 width: parent.width
-                visible: root.hardwareState.privileged_helper === false || root.hardwareState.polkit_configured === false
-                title: root.t("polkitTitle")
+                visible: root.hardwareState.privileged_helper === false
+                  || root.hardwareState.polkit_configured === false
+                  || root.hardwareState.helper_outdated === true
+                title: root.hardwareState.helper_outdated === true ? root.t("helperUpdateTitle") : root.t("polkitTitle")
                 hint: root.t("hintPolkit")
 
                 headerRight: [
                   Button {
-                    text: root.t("polkitEnable")
+                    text: root.hardwareState.helper_outdated === true ? root.t("helperUpdateBtn") : root.t("polkitEnable")
                     implicitHeight: Style.space(28)
                     fontSize: Style.font.bodySmall
                     bordered: true
