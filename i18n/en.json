@@ -1,5 +1,5 @@
 {
-  "title": "ASUS Power",
+  "title": "ASUS Power Management",
   "apply": "Apply",
   "discard": "Discard",
   "refresh": "Refresh",
@@ -202,7 +202,8 @@
   "dontShowAgain": "Hide",
   "hintDontShowHelper": "Hides this banner permanently and moves a compact shield button (󰒃) to the top-right header next to the update buttons.",
   "hintHelperHeaderBtn": "Click to copy the `./install.sh system` update command to your clipboard.",
-  "helperUpdateRequired": "Run `./install.sh system` from your pinned git checkout to install or update the system helper.",
+  "helperUpdateRequired": "The plugin UI was updated, but the system helper (root service controlling power, fans, and GPU) is still on an older version. Click «Copy command», paste it into a terminal, and enter your password.",
+  "hintHelperUpdate": "The system helper (/usr/local/bin/asus-power-omarchy) runs as root to control laptop hardware. For security, the panel cannot self-update it — click «Copy command», paste it into a terminal, and authenticate.",
   "missingDepsTitle": "Optional ASUS components",
   "installPkg": "Install %1",
   "hintMissingDeps": "Installs optional ASUS hardware packages if missing: asusctl (charge limits and Aura), Cardwire (recommended hybrid GPU + Smart mode via AUR), or supergfxctl (alternative GPU switcher).",

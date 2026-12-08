@@ -635,7 +635,11 @@ fn change(engine: Engine, mode: Mode, explicit: bool) -> Result<Option<&'static 
 
 fn select_unlocked(mode: Mode, quiet: bool) -> Result<()> {
     let mut config = load()?;
-    match change(controller(config), mode, true) {
+    let engine = controller(config);
+    if quiet && config.target == Some(mode) && configured_mode(engine) == mode {
+        return Ok(());
+    }
+    match change(engine, mode, true) {
         Ok(notice) => {
             config.target = Some(mode);
             save(config)?;

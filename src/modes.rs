@@ -219,7 +219,7 @@ fn extra_silent_mode() -> Mode {
         icon: Some("󰖔".into()),
         fans_apply: false,
         power_apply: false,
-        cpu_boost: Some("disabled".into()),
+        cpu_boost: Some("balanced".into()),
         cpu_governor: Some("powersave".into()),
         gpu_mode: Some("eco".into()),
         display_refresh: Some("low".into()),
@@ -1104,6 +1104,7 @@ fn watch_loop() -> Result<()> {
     let mut pending_source = None;
     let mut last_stamp = None;
     let mut last_thermal_json: Option<Vec<u8>> = None;
+    let mut last_ac_apply: Option<std::time::Instant> = None;
     let mut plugin_missing_since: Option<std::time::Instant> = None;
     let mut next_plugin_check = std::time::Instant::now() + Duration::from_secs(10);
     while !crate::daemon::stopping() {
@@ -1146,7 +1147,10 @@ fn watch_loop() -> Result<()> {
             let ac = laptop::ac().unwrap_or(true);
             let base = current_base();
             let ac_changed = observed.is_some_and(|(last_ac, _)| last_ac != ac);
-            let base_changed = observed.is_some_and(|(last_ac, last_base)| last_ac == ac && last_base != base);
+            let in_ac_grace = last_ac_apply
+                .is_some_and(|since| now.duration_since(since) < Duration::from_secs(6));
+            let base_changed = !in_ac_grace
+                && observed.is_some_and(|(last_ac, last_base)| last_ac == ac && last_base != base);
             let needs_reload = observed.is_none() || ac_changed || base_changed || stamp != last_stamp;
             if needs_reload {
                 let _guard = lock()?;
@@ -1180,6 +1184,7 @@ fn watch_loop() -> Result<()> {
                                 controller = crate::thermal::Controller::new(&mode, now);
                                 applied = Some((id, mode));
                                 observed = Some((ac, current_base()));
+                                last_ac_apply = Some(now);
                                 last_stamp = state_stamp();
                             }
                             Err(error) => {
@@ -1340,7 +1345,7 @@ mod tests {
         assert_eq!(mode.base, SILENT);
         assert_eq!(mode.icon.as_deref(), Some("󰖔"));
         assert_eq!(mode.cpu_governor.as_deref(), Some("powersave"));
-        assert_eq!(mode.cpu_boost.as_deref(), Some("disabled"));
+        assert_eq!(mode.cpu_boost.as_deref(), Some("balanced"));
         assert_eq!(mode.cpu_temp, None);
         assert_eq!(mode.cpu_freq_mhz, None);
         assert_eq!(mode.gpu_mode.as_deref(), Some("eco"));

@@ -646,7 +646,9 @@ Panel {
               title: root.hardwareState.helper_outdated === true || root.hardwareState.privileged_helper === false
                 ? root.t("helperUpdateTitle")
                 : root.t("polkitTitle")
-              hint: root.t("hintPolkit")
+              hint: root.hardwareState.helper_outdated === true || root.hardwareState.privileged_helper === false
+                ? root.t("hintHelperUpdate")
+                : root.t("hintPolkit")
 
               headerRight: [
                 Button {

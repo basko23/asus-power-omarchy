@@ -168,33 +168,10 @@ fn set_frequency(mhz: u32) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
 
-    for (index, (path, _, p_min, p_max)) in previous.iter().enumerate() {
+    for (path, _, p_min, p_max) in &previous {
         let target = khz.clamp(*p_min, *p_max);
-        let write_ok = fs::write(path, format!("{target}\n"))
-            .map_err(|error| format!("{}: {error}", path.display()))
-            .and_then(|()| {
-                let retained = read::<u32>(path);
-                // amd_pstate_epp may round scaling_max_freq to the nearest CPPC step.
-                if retained.is_some_and(|v| v.abs_diff(target) <= 100_000) {
-                    Ok(())
-                } else {
-                    Err(format!("{} did not retain the requested value.", path.display()))
-                }
-            });
-        if let Err(error) = write_ok {
-            let failed = previous[..=index]
-                .iter()
-                .filter(|(path, original, _, _)| read(path) != Some(*original))
-                .filter(|(path, original, _, _)| {
-                    fs::write(path, format!("{original}\n")).is_err()
-                })
-                .count();
-            return if failed == 0 {
-                Err(error)
-            } else {
-                Err(format!("{error} Could not restore {failed} CPU policies."))
-            };
-        }
+        fs::write(path, format!("{target}\n"))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
     }
     Ok(())
 }
