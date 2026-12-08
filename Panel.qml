@@ -495,7 +495,9 @@ Panel {
 
                 MetricTile {
                   label: "CPU"
-                  tone: (root.hardwareState.cpu_temp ?? 0) >= 82 ? Commons.Color.urgent : Commons.Color.accent
+                  tone: (root.hardwareState.cpu_temp ?? 0) >= 82
+                    ? Commons.Color.urgent
+                    : (root.hardwareState.cpu_temp ?? 0) >= 70 ? Commons.Color.warning : Commons.Color.accent
                   badge: root.hardwareState.cpu_load != null ? root.reading(root.hardwareState.cpu_load) + "%" : ""
                   value: root.hardwareState.cpu_temp != null ? root.reading(root.hardwareState.cpu_temp) + " °C" : "—"
                   subtext: root.hw.fan_rpms?.cpu != null ? root.reading(root.hw.fan_rpms.cpu) + " RPM" : ""
@@ -505,9 +507,10 @@ Panel {
                   label: "GPU"
                   tone: {
                     const rt = root.hardwareState.gpu_state?.runtime
-                    if (rt !== "active") return "#4ade80"
+                    if (rt !== "active") return Commons.Color.muted
                     if ((root.hardwareState.gpu_live?.temperature ?? 0) >= 80) return Commons.Color.urgent
-                    return "#38bdf8"
+                    if ((root.hardwareState.gpu_live?.temperature ?? 0) >= 70) return Commons.Color.warning
+                    return Commons.Color.accent
                   }
                   badge: {
                     const rt = root.hardwareState.gpu_state?.runtime
@@ -536,8 +539,8 @@ Panel {
                 MetricTile {
                   label: root.hw.ac === false ? root.t("battery") : root.t("ac")
                   tone: root.hw.ac === false
-                    ? ((root.hw.battery ?? 100) <= 20 ? Commons.Color.urgent : "#f59e0b")
-                    : "#4ade80"
+                    ? ((root.hw.battery ?? 100) <= 20 ? Commons.Color.urgent : Commons.Color.warning)
+                    : Commons.Color.accent
                   badge: root.hw.battery != null ? root.reading(root.hw.battery) + "%" : ""
                   value: root.hardwareState.total_power_w != null ? root.reading(root.hardwareState.total_power_w, 1) + " W" : "—"
                   subtext: root.activeModeName
@@ -600,21 +603,61 @@ Panel {
                 width: parent.width
                 title: root.t("gpuMode")
                 hint: root.t("hintGpuMode")
-                accentColor: root.hardwareState.gpu_state?.runtime === "active" ? "#38bdf8" : "#4ade80"
+                accentColor: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
 
                 headerRight: [
-                  Dropdown {
-                    showLabel: false
-                    width: Style.space(104)
-                    rowHeight: Style.space(24)
-                    popupRowHeight: Style.space(26)
-                    enabled: root.writable
-                    opacity: enabled ? 1 : 0.55
-                    value: root.hardwareState.gpu_state?.engine ?? ""
-                    options: [{ value: "firmware", label: "Firmware" }]
-                      .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
-                      .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
-                    onChanged: value => root.call(["gpu-engine", value], true)
+                  Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: enginePills.implicitWidth + Style.space(4)
+                    implicitHeight: Style.space(22)
+                    radius: Style.cornerRadius
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                    Row {
+                      id: enginePills
+                      anchors.centerIn: parent
+                      spacing: 2
+
+                      Repeater {
+                        model: [{ value: "firmware", label: "FW" }]
+                          .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
+                          .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
+                        delegate: Rectangle {
+                          required property var modelData
+                          readonly property bool active: (root.hardwareState.gpu_state?.engine ?? "") === modelData.value
+                          implicitWidth: pillText.implicitWidth + Style.space(10)
+                          implicitHeight: Style.space(18)
+                          radius: Math.max(0, Style.cornerRadius - 1)
+                          color: active
+                            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+                            : (pillMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : "transparent")
+                          border.width: active ? 1 : 0
+                          border.color: Commons.Color.accent
+
+                          Text {
+                            id: pillText
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            textFormat: Text.PlainText
+                            color: active ? Commons.Color.accent : Commons.Color.popups.text
+                            opacity: active ? 1.0 : 0.72
+                            font.family: Style.font.family
+                            font.pixelSize: Style.font.caption
+                            font.bold: active
+                          }
+                          MouseArea {
+                            id: pillMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: root.writable
+                            cursorShape: root.writable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: if (!active) root.call(["gpu-engine", modelData.value], true)
+                          }
+                        }
+                      }
+                    }
                   },
                   InfoHint {
                     anchors.verticalCenter: parent.verticalCenter
@@ -678,7 +721,7 @@ Panel {
                         width: Style.space(7)
                         height: Style.space(7)
                         radius: width / 2
-                        color: root.hardwareState.gpu_state?.runtime === "active" ? "#38bdf8" : "#4ade80"
+                        color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
                       }
 
                       Text {
@@ -702,7 +745,7 @@ Panel {
 
                       Text {
                         textFormat: Text.PlainText
-                        color: root.hardwareState.gpu_state?.runtime === "active" ? "#38bdf8" : "#4ade80"
+                        color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
                         font.family: Style.font.family
                         font.pixelSize: Style.font.caption
                         font.bold: true
@@ -726,7 +769,7 @@ Panel {
                 width: parent.width
                 title: root.t("display")
                 hint: root.t("hintDisplay")
-                accentColor: "#a78bfa"
+                accentColor: Commons.Color.muted
 
                 headerRight: [
                   Text {
@@ -791,7 +834,7 @@ Panel {
                 visible: root.hw.aura === true
                 title: root.t("keyboardBrightness")
                 hint: root.t("hintKeyboardBrightness")
-                accentColor: "#f472b6"
+                accentColor: Commons.Color.muted
 
                 RowLayout {
                   width: parent.width
@@ -821,7 +864,7 @@ Panel {
                 visible: root.hw.charge_limit != null
                 title: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
                 hint: root.t("hintBatteryCharge")
-                accentColor: "#4ade80"
+                accentColor: root.hw.ac === false ? Commons.Color.warning : Commons.Color.accent
 
                 headerRight: [
                   Button {
