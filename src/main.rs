@@ -68,6 +68,7 @@ struct Status {
     short: Option<Limit>,
     ryzenadj: bool,
     gpu_available: bool,
+    gpu_live: Option<Gpu>,
     privileged_helper: bool,
     helper_outdated: bool,
     polkit_configured: bool,
@@ -289,6 +290,12 @@ fn command(program: &str, args: &[&str]) -> Result<String> {
 }
 
 fn status() -> Status {
+    let gpu_state = gpu_modes::status();
+    let gpu_live = if gpu_state["runtime"].as_str() == Some("active") {
+        gpu().ok()
+    } else {
+        None
+    };
     Status {
         frequency: frequency_limits(&policies()),
         frequency_requires_root: policies().iter().any(|path| {
@@ -308,13 +315,14 @@ fn status() -> Status {
         ryzenadj: ryzenadj_path().is_some(),
         gpu_available: Path::new(NVIDIA).is_file()
             && Path::new("/proc/driver/nvidia/gpus").is_dir(),
+        gpu_live,
         laptop: laptop::status(),
         saved_profile: profiles::has_current(),
         thermal_target: profiles::thermal_target(),
         thermal_status: fs::read("/var/lib/asus-power-omarchy/thermal-status.json")
             .ok()
             .and_then(|data| serde_json::from_slice(&data).ok()),
-        gpu_state: gpu_modes::status(),
+        gpu_state,
         named_profiles: profiles::names(),
         aura_profiles: profiles::aura_profiles(),
         active_aura_profile: profiles::active_aura_profile(),

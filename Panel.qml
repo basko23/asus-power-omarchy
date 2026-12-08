@@ -581,6 +581,62 @@ Panel {
                     }
                   }
                 }
+
+                Rectangle {
+                  width: parent.width
+                  implicitHeight: gpuLiveRow.implicitHeight + Style.spacing.xs * 2
+                  radius: Style.cornerRadius
+                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04)
+                  border.width: 1
+                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+
+                  RowLayout {
+                    id: gpuLiveRow
+                    anchors.fill: parent
+                    anchors.margins: Style.spacing.xs
+                    spacing: Style.spacing.sm
+
+                    Text {
+                      Layout.fillWidth: true
+                      textFormat: Text.PlainText
+                      elide: Text.ElideRight
+                      color: Commons.Color.popups.text
+                      opacity: 0.78
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.caption
+                      text: {
+                        const rt = root.hardwareState.gpu_state?.runtime
+                        const live = root.hardwareState.gpu_live
+                        if (rt === "active" && live) {
+                          return (live.name ?? "NVIDIA GPU").replace(/^NVIDIA GeForce /i, "")
+                        }
+                        if (rt === "suspended") return root.t("gpuStatusSleeping")
+                        return root.t("gpuStatusOff")
+                      }
+                    }
+
+                    Text {
+                      textFormat: Text.PlainText
+                      color: root.hardwareState.gpu_state?.runtime === "active"
+                        ? Commons.Color.accent : Commons.Color.popups.text
+                      opacity: root.hardwareState.gpu_state?.runtime === "active" ? 1.0 : 0.72
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                      text: {
+                        const rt = root.hardwareState.gpu_state?.runtime
+                        const live = root.hardwareState.gpu_live
+                        if (rt === "active" && live) {
+                          return root.t("gpuReadings")
+                            .arg(live.power == null ? "—" : root.reading(live.power, 1))
+                            .arg(live.temperature == null ? "—" : root.reading(live.temperature))
+                            .arg(live.clock == null ? "—" : root.reading(live.clock))
+                        }
+                        return "0 W"
+                      }
+                    }
+                  }
+                }
               }
 
               SectionCard {
@@ -1040,122 +1096,6 @@ Panel {
                   Math.ceil(root.hardwareState.frequency.min / 1000), Math.floor(root.hardwareState.frequency.max / 1000)) : null
                 writable: !actions.running && (!root.hardwareState.frequency_requires_root || root.writable)
                 onApply: value => root.call(["frequency", value], root.hardwareState.frequency_requires_root === true)
-              }
-            }
-
-            SectionCard {
-              width: parent.width
-              visible: root.tab === "power" && (root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null)
-              title: root.t("graphicsReadings")
-              hint: root.t("hintRtxLimits")
-
-              headerRight: [
-                Button {
-                  visible: root.hardwareState.gpu_available === true
-                  text: root.t("readGpu")
-                  focusable: true
-                  bordered: true
-                  enabled: !actions.running
-                  onClicked: root.call(["gpu"], false)
-                }
-              ]
-
-              Rectangle {
-                width: parent.width
-                visible: root.gpu.name !== undefined
-                implicitHeight: gpuReadout.implicitHeight + Style.spacing.sm * 2
-                radius: Style.cornerRadius
-                color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
-                border.width: 1
-                border.color: Commons.Color.popups.border
-
-                Text {
-                  id: gpuReadout
-                  anchors.fill: parent
-                  anchors.margins: Style.spacing.sm
-                  textFormat: Text.PlainText
-                  text: (root.gpu.name ?? "") + "\n" + root.t("gpuReadings")
-                    .arg(root.gpu.power == null ? "—" : root.reading(root.gpu.power, 1))
-                    .arg(root.gpu.temperature == null ? "—" : root.reading(root.gpu.temperature))
-                    .arg(root.gpu.clock == null ? "—" : root.reading(root.gpu.clock))
-                  wrapMode: Text.Wrap
-                  color: Commons.Color.popups.text
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.bodySmall
-                }
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-power")
-                hint: root.t("hintRtxLimits")
-                unit: "W"
-                currentPrefix: root.t("currentValue")
-                applyLabel: root.applyLabel
-                limits: root.gpu.power_range
-                writable: root.writable
-                onApply: value => root.call(["gpu-power", value], true)
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-clock")
-                hint: root.t("hintGpuClock")
-                unit: "MHz"
-                currentPrefix: root.t("currentValue")
-                keyboardStep: 15
-                allowUnchanged: true
-                applyLabel: root.applyLabel
-                limits: root.gpu.clock_range
-                writable: root.writable
-                onApply: value => root.call(["gpu-clock", 210, value], true)
-              }
-              RowLayout {
-                width: parent.width
-                visible: root.gpu.name !== undefined
-                spacing: Style.spacing.xs
-                Button {
-                  Layout.fillWidth: true
-                  Layout.preferredWidth: 1
-                  implicitHeight: Style.space(28)
-                  fontSize: Style.font.bodySmall
-                  text: root.t("resetPower")
-                  bordered: true
-                  focusable: true
-                  enabled: root.writable && root.gpu.default_limit != null
-                  onClicked: root.call(["gpu-power-reset"], true)
-                }
-                Button {
-                  Layout.fillWidth: true
-                  Layout.preferredWidth: 1
-                  implicitHeight: Style.space(28)
-                  fontSize: Style.font.bodySmall
-                  text: root.t("resetClock")
-                  bordered: true
-                  focusable: true
-                  enabled: root.writable
-                  onClicked: root.call(["gpu-clock-reset"], true)
-                }
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("dynamic-boost")
-                hint: root.t("hintDynamicBoost")
-                unit: "W"
-                currentPrefix: root.t("currentValue")
-                applyLabel: root.applyLabel
-                limits: root.hw.dynamic_boost
-                writable: root.writable
-                onApply: value => root.call(["dynamic-boost", value], true)
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-temperature")
-                hint: root.t("hintGpuTemp")
-                unit: "°C"
-                currentPrefix: root.t("currentValue")
-                applyLabel: root.applyLabel
-                limits: root.hw.gpu_temp_target
-                writable: root.writable
-                onApply: value => root.call(["gpu-temperature", value], true)
               }
             }
           }

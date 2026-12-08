@@ -436,5 +436,37 @@ Column {
         onEdited: value => root.stagePower(modelData[0], value)
       }
     }
+
+    LimitRow {
+      width: parent.width
+      visible: root.mode.power_apply === true && root.hardware.gpu_available === true
+      label: root.t("gpu-clock")
+      hint: root.t("hintGpuClock")
+      unit: "MHz"
+      keyboardStep: 15
+      currentPrefix: root.t("currentValue")
+      hasCurrent: root.mode.gpu_clock_max != null
+      unsetLabel: root.t("choiceDefault")
+      limits: {
+        const liveRange = root.hardware.gpu_live?.clock_range
+        const min = liveRange?.min ?? 1050
+        const max = liveRange?.max ?? 2100
+        return { min: min, max: max, current: root.bounded(root.mode.gpu_clock_max ?? max, { min: min, max: max }) }
+      }
+      writable: root.editable && root.mode.power_apply === true
+      stageOnly: true
+      onEdited: value => root.stage("gpu_clock_max", value)
+    }
+
+    Button {
+      visible: root.mode.power_apply === true && root.mode.gpu_clock_max != null
+      text: root.t("resetClock")
+      implicitHeight: Style.space(28)
+      fontSize: Style.font.bodySmall
+      bordered: true
+      focusable: true
+      enabled: root.editable
+      onClicked: root.stage("gpu_clock_max", null)
+    }
   }
 }

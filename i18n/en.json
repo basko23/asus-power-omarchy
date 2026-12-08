@@ -196,5 +196,7 @@
   "polkitEnable": "Enable once",
   "helperUpdateTitle": "System helper update",
   "helperUpdateBtn": "Update helper",
+  "gpuStatusOff": "GPU powered off (Eco)",
+  "gpuStatusSleeping": "GPU sleeping (D3cold)",
   "hintPolkit": "Installs a Polkit policy and rule for active local wheel users so the panel stops asking for your password on every click. Requires one password confirmation."
 }

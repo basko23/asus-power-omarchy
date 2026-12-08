@@ -47,6 +47,7 @@ pub(crate) struct Mode {
     pub(crate) cpu_temp_floor_w: Option<u32>,
     pub(crate) cpu_boost: Option<String>,
     pub(crate) cpu_governor: Option<String>,
+    pub(crate) gpu_clock_max: Option<u32>,
 }
 
 fn mode_name(value: &str) -> Result<&str> {
@@ -115,6 +116,9 @@ impl Mode {
             armoury_limit(name)
                 .ok_or_else(|| format!("{name}: firmware has no factory limit."))?
                 .check(*value)?;
+        }
+        if self.gpu_clock_max.is_some_and(|mhz| !(crate::safety::GPU_CLOCK_MIN..=3500).contains(&mhz)) {
+            return Err("Invalid GPU graphics clock limit.".into());
         }
         for curve in [&mut self.fan_cpu, &mut self.fan_gpu, &mut self.fan_mid]
             .into_iter()
@@ -607,6 +611,16 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     for (name, value) in power {
         if let Some(limit) = armoury_limit(name).filter(|limit| limit.min < limit.max) {
             set_armoury(name, value.clamp(limit.min, limit.max))?;
+        }
+    }
+    if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
+        if let Some(mhz) = mode.gpu_clock_max {
+            let _ = crate::command(
+                crate::NVIDIA,
+                &["-i", "0", "--lock-gpu-clocks", &format!("{},{mhz}", crate::safety::GPU_CLOCK_MIN)],
+            );
+        } else {
+            let _ = crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]);
         }
     }
     policy(
