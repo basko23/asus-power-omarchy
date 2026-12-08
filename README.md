@@ -9,17 +9,20 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ---
 
-## Install (Build From Source)
+## Install (Pinned Commit, Build From Source)
+
+Check out an explicit reviewed 40-character commit SHA in detached `HEAD` mode (for example, the verified commit SHA shown on Omarchy Plugin Marketplace or a release commit) before building and installing the root helper:
 
 ```bash
 git clone https://github.com/basko23/asus-power-omarchy.git
 cd asus-power-omarchy
+git checkout --detach <40-char-commit-sha>
 ./install.sh user
 ./install.sh system
 omarchy-restart-shell
 ```
 
-> Requires Rust (`cargo`). `./install.sh user` builds the release binary locally and installs the Omarchy plugin (`io.github.basko23.asus-power`); `./install.sh system` installs the root helper, systemd daemon, and scoped Polkit rule.
+> Requires Rust (`cargo`). `./install.sh user` builds the release binary locally from the checked-out commit and installs the Omarchy plugin (`io.github.basko23.asus-power`); `./install.sh system` verifies a clean checkout, prints the exact commit SHA being installed, and installs the root helper, systemd daemon, and scoped Polkit rule.
 >
 > Missing optional ASUS packages (`asusctl`, `Cardwire`, `supergfxctl`) are detected automatically and can be installed from the plugin (always with an explicit admin authentication prompt).
 
@@ -92,11 +95,14 @@ Designed for any Linux ASUS laptop exposing standard kernel interfaces (`asus-nb
 
 ## Update & Uninstall
 
-### Update
+### Update (Pinned Commit)
+
+Fetch upstream commits and check out the exact 40-character commit SHA you reviewed before rebuilding and reinstalling:
 
 ```bash
 cd asus-power-omarchy
-git pull --ff-only
+git fetch origin
+git checkout --detach <new-40-char-commit-sha>
 ./install.sh user
 ./install.sh system
 omarchy-restart-shell

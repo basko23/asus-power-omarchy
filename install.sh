@@ -9,6 +9,10 @@ plugin="$HOME/.config/omarchy/plugins/io.github.basko23.asus-power"
 
 case "${1:-user}" in
   user)
+    if [[ -d .git && -n "$(git status --porcelain --untracked-files=no)" && "${ASUS_POWER_ALLOW_DIRTY:-0}" != "1" ]]; then
+      printf 'Refusing to build from a dirty working tree. Commit/stash changes or set ASUS_POWER_ALLOW_DIRTY=1.\n' >&2
+      exit 1
+    fi
     if [[ "${ASUS_POWER_PREBUILT:-0}" != "1" || ! -x "$binary" ]]; then
       cargo build --release --locked
     fi
@@ -21,6 +25,17 @@ case "${1:-user}" in
     ;;
   system)
     test -x "$binary"
+    if [[ -d .git ]]; then
+      if [[ -n "$(git status --porcelain --untracked-files=no)" && "${ASUS_POWER_ALLOW_DIRTY:-0}" != "1" ]]; then
+        printf 'Refusing to install root helper from a dirty working tree. Set ASUS_POWER_ALLOW_DIRTY=1 to override.\n' >&2
+        exit 1
+      fi
+      if [[ -n "$(git symbolic-ref --short -q HEAD || true)" && "${ASUS_POWER_ALLOW_BRANCH:-0}" != "1" ]]; then
+        printf 'Checkout a pinned commit in detached HEAD (git checkout --detach <40-char-sha>) before installing as root, or set ASUS_POWER_ALLOW_BRANCH=1.\n' >&2
+        exit 1
+      fi
+      printf 'Installing root helper built from exact commit %s\n' "$(git rev-parse HEAD)"
+    fi
     sudo install -Dm755 "$binary" /usr/local/bin/asus-power-omarchy
     sudo install -Dm644 asus-power-omarchy.service /etc/systemd/system/asus-power-omarchy.service
     sudo install -Dm644 polkit/io.github.basko23.asus-power.policy /usr/share/polkit-1/actions/io.github.basko23.asus-power.policy
