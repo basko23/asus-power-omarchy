@@ -461,7 +461,7 @@ fn watch() -> Result<()> {
             active_game = None;
         }
         let store = settings()?;
-        let active = if crate::modes::load()?.is_none() {
+        let active = if !crate::modes::state_exists() {
             key.as_ref().and_then(|key| store.profiles.get(key))
         } else {
             None
@@ -504,7 +504,12 @@ fn watch() -> Result<()> {
             }
             last_gpu = Instant::now();
         }
-        let game_match = running_game_profile(&store).cloned();
+        let has_game_bindings = store.aura_profiles.values().any(|p| p.game.is_some());
+        let game_match = if has_game_bindings {
+            running_game_profile(&store).cloned()
+        } else {
+            None
+        };
         if let Some(ref gp) = game_match {
             if active_game.as_deref() != Some(gp.name.as_str()) {
                 log(apply_keyboard_profile(gp));
@@ -533,7 +538,12 @@ fn watch() -> Result<()> {
                 color = next;
             }
         }
-        thread::sleep(Duration::from_secs(2));
+        let sleep_s = if has_game_bindings || store.aura.is_some() || active.is_some() {
+            2
+        } else {
+            4
+        };
+        thread::sleep(Duration::from_secs(sleep_s));
     }
     Ok(())
 }

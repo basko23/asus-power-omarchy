@@ -409,6 +409,10 @@ fn initial() -> Modes {
     db
 }
 
+pub(crate) fn state_exists() -> bool {
+    Path::new(STATE).exists()
+}
+
 pub(crate) fn load() -> Result<Option<Modes>> {
     match fs::read(STATE) {
         Ok(data) => {
@@ -670,11 +674,6 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
             set_armoury(name, value.clamp(limit.min, limit.max))?;
         }
     }
-    if let Some(mhz) = mode.cpu_freq_mhz {
-        let _ = crate::set_frequency(mhz);
-    } else if let Some(limit) = crate::frequency_limits(&crate::policies()) {
-        let _ = crate::set_frequency(limit.max / 1000);
-    }
     if let Some(ref gpu_target) = mode.gpu_mode {
         let _ = crate::gpu_modes::apply_from_mode(gpu_target);
     }
@@ -695,7 +694,24 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         mode.cpu_governor.as_deref().unwrap_or("default"),
         boost(mode),
         epp(mode),
-    )
+    )?;
+    // Apply CPU frequency ceiling after policy() because toggling boost on amd_pstate_epp
+    // resets scaling_max_freq back to cpuinfo_max_freq.
+    if let Some(mhz) = mode.cpu_freq_mhz {
+        let _ = crate::set_frequency(mhz);
+    } else if let Some(limit) = crate::frequency_limits(&crate::policies()) {
+        let _ = crate::set_frequency(limit.max / 1000);
+    }
+    let aspm_path = Path::new("/sys/module/pcie_aspm/parameters/policy");
+    if aspm_path.exists() {
+        let aspm = if mode.base == SILENT && mode.cpu_boost.as_deref() == Some("disabled") {
+            "powersupersave\n"
+        } else {
+            "default\n"
+        };
+        let _ = fs::write(aspm_path, aspm);
+    }
+    Ok(())
 }
 
 fn id(value: &str) -> Result<u8> {
@@ -844,6 +860,11 @@ fn uptime() -> Option<f64> {
         .ok()
 }
 
+fn state_stamp() -> Option<(std::time::SystemTime, u64)> {
+    let meta = fs::metadata(STATE).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 fn watch_loop() -> Result<()> {
     let mut observed = None;
     let mut controller: Option<crate::thermal::Controller> = None;
@@ -851,6 +872,8 @@ fn watch_loop() -> Result<()> {
     let mut next_retry = std::time::Instant::now();
     let mut previous_uptime = uptime();
     let mut pending_source = None;
+    let mut last_stamp = None;
+    let mut last_thermal_json: Option<Vec<u8>> = None;
     while !crate::daemon::stopping() {
         let current_uptime = uptime();
         let resumed = previous_uptime
@@ -859,103 +882,113 @@ fn watch_loop() -> Result<()> {
         previous_uptime = current_uptime;
         if resumed {
             observed = None;
+            last_stamp = None;
             if let Some(previous) = controller.take() {
                 previous.restore(false);
             }
         }
-        if let Some(mut db) = load()? {
-            let _guard = lock()?;
-            // Reload after locking so a new Apply cannot be overwritten by this tick.
-            if let Some(current) = load()? {
-                db = current;
-            }
-            let now = std::time::Instant::now();
+        let stamp = state_stamp();
+        let now = std::time::Instant::now();
+        if stamp.is_some() {
             let ac = laptop::ac().unwrap_or(true);
             let base = current_base();
             let ac_changed = observed.is_some_and(|(last_ac, _)| last_ac != ac);
-            if ac_changed && pending_source.is_none_or(|(source, _)| source != ac) {
-                pending_source = Some((ac, now));
-            }
-            if ac_changed
-                && pending_source
-                    .is_some_and(|(_, since)| now.duration_since(since) < Duration::from_secs(2))
-            {
-                drop(_guard);
-                std::thread::sleep(Duration::from_millis(500));
-                continue;
-            }
-            if !ac_changed {
-                pending_source = None;
-            }
-            if observed.is_none_or(|(last_ac, _)| last_ac != ac) && now >= next_retry {
-                let id = db.source(ac);
-                if let Some(previous) = controller.take() {
-                    previous.restore(true);
-                }
-                match db
-                    .get(id)
-                    .and_then(|mode| apply(mode, true).map(|()| mode.clone()))
-                {
-                    Ok(mode) => {
-                        db.mode = id;
+            let base_changed = observed.is_some_and(|(last_ac, last_base)| last_ac == ac && last_base != base);
+            let needs_reload = observed.is_none() || ac_changed || base_changed || stamp != last_stamp;
+            if needs_reload {
+                let _guard = lock()?;
+                if let Some(mut db) = load()? {
+                    if ac_changed && pending_source.is_none_or(|(source, _)| source != ac) {
+                        pending_source = Some((ac, now));
+                    }
+                    if ac_changed
+                        && pending_source
+                            .is_some_and(|(_, since)| now.duration_since(since) < Duration::from_secs(2))
+                    {
+                        drop(_guard);
+                        std::thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
+                    if !ac_changed {
+                        pending_source = None;
+                    }
+                    if observed.is_none_or(|(last_ac, _)| last_ac != ac) && now >= next_retry {
+                        let id = db.source(ac);
+                        if let Some(previous) = controller.take() {
+                            previous.restore(true);
+                        }
+                        match db
+                            .get(id)
+                            .and_then(|mode| apply(mode, true).map(|()| mode.clone()))
+                        {
+                            Ok(mode) => {
+                                db.mode = id;
+                                save(&db)?;
+                                controller = crate::thermal::Controller::new(&mode, now);
+                                applied = Some((id, mode));
+                                observed = Some((ac, current_base()));
+                                last_stamp = state_stamp();
+                            }
+                            Err(error) => {
+                                eprintln!("Could not restore the mode for the power source: {error}");
+                                next_retry = now + Duration::from_secs(15);
+                            }
+                        }
+                    } else if base_changed {
+                        if let Some(previous) = controller.take() {
+                            previous.restore(false);
+                        }
+                        let id = if db.get(db.mode).is_ok_and(|mode| mode.base == base) {
+                            db.mode
+                        } else {
+                            base
+                        };
+                        db.select(id, ac)?;
+                        let mode = db.get(id)?.clone();
+                        apply(&mode, false)?;
                         save(&db)?;
                         controller = crate::thermal::Controller::new(&mode, now);
                         applied = Some((id, mode));
                         observed = Some((ac, current_base()));
+                        last_stamp = state_stamp();
+                    } else if observed.is_some_and(|(last_ac, _)| last_ac == ac) {
+                        let mode = db.get(db.mode)?;
+                        if applied
+                            .as_ref()
+                            .is_none_or(|(id, previous)| *id != db.mode || previous != mode)
+                        {
+                            if let Some(previous) = controller.take() {
+                                previous.restore(
+                                    applied.as_ref().is_some_and(|(id, old)| {
+                                        id == &db.mode && old.hardware_matches(mode)
+                                    }),
+                                );
+                            }
+                            controller = crate::thermal::Controller::new(mode, now);
+                            applied = Some((db.mode, mode.clone()));
+                        }
+                        last_stamp = state_stamp();
                     }
-                    Err(error) => {
-                        eprintln!("Could not restore the mode for the power source: {error}");
-                        next_retry = now + Duration::from_secs(15);
-                    }
-                }
-            } else if observed
-                .is_some_and(|(last_ac, last_base)| last_ac == ac && last_base != base)
-            {
-                if let Some(previous) = controller.take() {
-                    previous.restore(false);
-                }
-                let id = if db.get(db.mode).is_ok_and(|mode| mode.base == base) {
-                    db.mode
-                } else {
-                    base
-                };
-                db.select(id, ac)?;
-                let mode = db.get(id)?.clone();
-                apply(&mode, false)?;
-                save(&db)?;
-                controller = crate::thermal::Controller::new(&mode, now);
-                applied = Some((id, mode));
-                observed = Some((ac, current_base()));
-            } else if observed.is_some_and(|(last_ac, _)| last_ac == ac) {
-                let mode = db.get(db.mode)?;
-                if applied
-                    .as_ref()
-                    .is_none_or(|(id, previous)| *id != db.mode || previous != mode)
-                {
-                    if let Some(previous) = controller.take() {
-                        previous.restore(
-                            applied.as_ref().is_some_and(|(id, old)| {
-                                id == &db.mode && old.hardware_matches(mode)
-                            }),
-                        );
-                    }
-                    controller = crate::thermal::Controller::new(mode, now);
-                    applied = Some((db.mode, mode.clone()));
                 }
             }
             if let Some(controller) = controller.as_mut() {
                 controller.tick(now);
                 let runtime =
                     serde_json::to_vec(&controller.status()).map_err(|error| error.to_string())?;
-                integration::atomic(
-                    Path::new("/var/lib/asus-power-omarchy/thermal-status.json"),
-                    &runtime,
-                )?;
-            } else if Path::new("/var/lib/asus-power-omarchy/thermal-status.json").exists() {
+                if last_thermal_json.as_deref() != Some(runtime.as_slice()) {
+                    integration::atomic(
+                        Path::new("/var/lib/asus-power-omarchy/thermal-status.json"),
+                        &runtime,
+                    )?;
+                    last_thermal_json = Some(runtime);
+                }
+            } else if last_thermal_json.take().is_some()
+                || Path::new("/var/lib/asus-power-omarchy/thermal-status.json").exists()
+            {
                 let _ = fs::remove_file("/var/lib/asus-power-omarchy/thermal-status.json");
             }
         }
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(Duration::from_secs(if controller.is_some() { 2 } else { 3 }));
     }
     if let Some(controller) = controller {
         controller.restore(true);
