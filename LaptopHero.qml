@@ -2,14 +2,14 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 
-// Custom vector ASUS ROG laptop illustration that follows the active Omarchy theme live.
+// Crisp, minimalist vector laptop illustration following the active Omarchy theme.
 Item {
   id: root
   property bool gpuActive: false
   property bool onAc: true
 
-  implicitWidth: Style.space(44)
-  implicitHeight: Style.space(34)
+  implicitWidth: Style.space(48)
+  implicitHeight: Style.space(36)
 
   onGpuActiveChanged: canvas.requestPaint()
   onOnAcChanged: canvas.requestPaint()
@@ -35,82 +35,84 @@ Item {
       const h = height
       const fg = Commons.Color.popups.text
       const accent = root.gpuActive ? Commons.Color.warning : Commons.Color.accent
+      const r = Style.cornerRadius > 0 ? 3 : 0
 
-      // Lid / screen outer frame
-      const lidX = w * 0.14
-      const lidY = h * 0.08
-      const lidW = w * 0.72
-      const lidH = h * 0.58
-      const r = Math.max(2, Math.min(4, Style.cornerRadius > 0 ? 3 : 0))
-
-      function roundRect(x, y, rw, rh, rad) {
+      function roundRect(x, y, rw, rh, tl, tr, br, bl) {
         ctx.beginPath()
-        ctx.moveTo(x + rad, y)
-        ctx.lineTo(x + rw - rad, y)
-        ctx.quadraticCurveTo(x + rw, y, x + rw, y + rad)
-        ctx.lineTo(x + rw, y + rh - rad)
-        ctx.quadraticCurveTo(x + rw, y + rh, x + rw - rad, y + rh)
-        ctx.lineTo(x + rad, y + rh)
-        ctx.quadraticCurveTo(x, y + rh, x, y + rh - rad)
-        ctx.lineTo(x, y + rad)
-        ctx.quadraticCurveTo(x, y, x + rad, y)
+        ctx.moveTo(x + tl, y)
+        ctx.lineTo(x + rw - tr, y)
+        ctx.quadraticCurveTo(x + rw, y, x + rw, y + tr)
+        ctx.lineTo(x + rw, y + rh - br)
+        ctx.quadraticCurveTo(x + rw, y + rh, x + rw - br, y + rh)
+        ctx.lineTo(x + bl, y + rh)
+        ctx.quadraticCurveTo(x, y + rh, x, y + rh - bl)
+        ctx.lineTo(x, y + tl)
+        ctx.quadraticCurveTo(x, y, x + tl, y)
         ctx.closePath()
       }
 
-      // Subtle screen glow fill
-      roundRect(lidX, lidY, lidW, lidH, r)
-      ctx.fillStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.14)
+      // Outer display lid
+      const lidX = Math.round(w * 0.13) + 0.5
+      const lidY = Math.round(h * 0.10) + 0.5
+      const lidW = Math.round(w * 0.74)
+      const lidH = Math.round(h * 0.58)
+
+      roundRect(lidX, lidY, lidW, lidH, r, r, 1, 1)
+      ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.08)
       ctx.fill()
       ctx.lineWidth = 1.6
       ctx.strokeStyle = fg
       ctx.stroke()
 
-      // Diagonal ROG Zephyrus-inspired accent slash inside screen
-      ctx.save()
-      roundRect(lidX + 2, lidY + 2, lidW - 4, lidH - 4, Math.max(0, r - 1))
-      ctx.clip()
-      ctx.strokeStyle = accent
-      ctx.lineWidth = 2.0
-      ctx.beginPath()
-      ctx.moveTo(lidX + lidW * 0.18, lidY + lidH * 0.85)
-      ctx.lineTo(lidX + lidW * 0.55, lidY + lidH * 0.18)
-      ctx.stroke()
-
-      ctx.strokeStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.45)
-      ctx.lineWidth = 1.2
-      ctx.beginPath()
-      ctx.moveTo(lidX + lidW * 0.36, lidY + lidH * 0.85)
-      ctx.lineTo(lidX + lidW * 0.73, lidY + lidH * 0.18)
-      ctx.stroke()
-      ctx.restore()
-
-      // Status LED dot in top-right of screen
-      ctx.fillStyle = accent
-      ctx.beginPath()
-      ctx.arc(lidX + lidW - 5, lidY + 5, 1.8, 0, Math.PI * 2)
+      // Inner active screen surface
+      const pad = 3
+      const sx = lidX + pad
+      const sy = lidY + pad
+      const sw = lidW - pad * 2
+      const sh = lidH - pad * 2
+      const grad = ctx.createLinearGradient(sx, sy, sx + sw, sy + sh)
+      grad.addColorStop(0, Qt.rgba(accent.r, accent.g, accent.b, 0.24))
+      grad.addColorStop(1, Qt.rgba(accent.r, accent.g, accent.b, 0.05))
+      roundRect(sx, sy, sw, sh, Math.max(0, r - 1), Math.max(0, r - 1), 0, 0)
+      ctx.fillStyle = grad
       ctx.fill()
 
-      // Base / deck trapezoid
-      const baseTopY = lidY + lidH + 2
-      const baseBotY = h * 0.90
+      // Minimalist waveform / performance curve inside screen
+      ctx.strokeStyle = accent
+      ctx.lineWidth = 1.8
+      ctx.lineCap = "round"
+      ctx.lineJoin = "round"
       ctx.beginPath()
-      ctx.moveTo(lidX - 2, baseTopY)
-      ctx.lineTo(lidX + lidW + 2, baseTopY)
-      ctx.lineTo(w * 0.95, baseBotY)
-      ctx.lineTo(w * 0.05, baseBotY)
-      ctx.closePath()
-      ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.12)
+      ctx.moveTo(sx + sw * 0.14, sy + sh * 0.74)
+      ctx.lineTo(sx + sw * 0.38, sy + sh * 0.56)
+      ctx.lineTo(sx + sw * 0.62, sy + sh * 0.42)
+      ctx.lineTo(sx + sw * 0.86, sy + sh * 0.22)
+      ctx.stroke()
+
+      // Live status dot on curve tip
+      ctx.fillStyle = accent
+      ctx.beginPath()
+      ctx.arc(sx + sw * 0.86, sy + sh * 0.22, 2.0, 0, Math.PI * 2)
+      ctx.fill()
+
+      // Sleek base deck with centered thumb-notch
+      const baseX = Math.round(w * 0.04) + 0.5
+      const baseY = lidY + lidH + 2
+      const baseW = Math.round(w * 0.92)
+      const baseH = Math.round(h * 0.15)
+      roundRect(baseX, baseY, baseW, baseH, 1, 1, r + 1, r + 1)
+      ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.14)
       ctx.fill()
       ctx.lineWidth = 1.5
       ctx.strokeStyle = fg
       ctx.stroke()
 
-      // Accent keyboard/touchpad highlight line on base
+      // Centered thumb-notch highlight
       ctx.strokeStyle = accent
-      ctx.lineWidth = 1.5
+      ctx.lineWidth = 1.6
       ctx.beginPath()
-      ctx.moveTo(w * 0.36, (baseTopY + baseBotY) * 0.55)
-      ctx.lineTo(w * 0.64, (baseTopY + baseBotY) * 0.55)
+      ctx.moveTo(w * 0.40, baseY + baseH * 0.5)
+      ctx.lineTo(w * 0.60, baseY + baseH * 0.5)
       ctx.stroke()
     }
   }

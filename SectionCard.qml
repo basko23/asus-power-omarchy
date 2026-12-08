@@ -56,7 +56,7 @@ Rectangle {
         Row {
           id: titleRow
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.spacing.xs
+          spacing: Style.space(8)
 
           Rectangle {
             visible: root.title !== ""
@@ -71,6 +71,8 @@ Rectangle {
           Text {
             visible: root.icon !== ""
             anchors.verticalCenter: parent.verticalCenter
+            leftPadding: Style.space(1)
+            rightPadding: Style.space(2)
             textFormat: Text.PlainText
             text: root.icon
             color: root.accentColor
