@@ -137,7 +137,7 @@ Panel {
   }
   function call(args, elevated) {
     if (actions.running) return
-    if (elevated === true && args[0] !== "system-install" && hardwareState.helper_outdated === true) {
+    if (elevated === true && hardwareState.helper_outdated === true) {
       show("helperUpdateRequired", true, "")
       return
     }
@@ -146,8 +146,8 @@ Panel {
     operationArgs = args
     if (operation === "fan-purge") purgeRemaining = Number(args[1] ?? purgeDuration)
     show("working", false, "")
-    const tool = operation === "system-install" ? localTool : rootTool
-    actions.command = (rootAction ? ["/usr/bin/pkexec", tool] : [localTool]).concat(args.map(String))
+    const tool = rootAction ? rootTool : localTool
+    actions.command = (rootAction ? ["/usr/bin/pkexec", tool] : [tool]).concat(args.map(String))
     actions.running = true
   }
   function assignMode(mode, source) {
@@ -593,21 +593,38 @@ Panel {
                 || root.hardwareState.polkit_configured === false
                 || root.hardwareState.helper_outdated === true
               icon: "󰒃"
-              title: root.hardwareState.helper_outdated === true ? root.t("helperUpdateTitle") : root.t("polkitTitle")
+              title: root.hardwareState.helper_outdated === true || root.hardwareState.privileged_helper === false
+                ? root.t("helperUpdateTitle")
+                : root.t("polkitTitle")
               hint: root.t("hintPolkit")
 
               headerRight: [
                 Button {
-                  text: root.hardwareState.helper_outdated === true ? root.t("helperUpdateBtn") : root.t("polkitEnable")
+                  visible: root.hardwareState.privileged_helper === true
+                    && root.hardwareState.helper_outdated !== true
+                    && root.hardwareState.polkit_configured === false
+                  text: root.t("polkitEnable")
                   implicitHeight: Style.space(28)
                   fontSize: Style.font.bodySmall
                   bordered: true
                   selected: true
                   focusable: true
                   enabled: !actions.running
-                  onClicked: root.call(["system-install"], true)
+                  onClicked: root.call(["polkit-install"], true)
                 }
               ]
+
+              Text {
+                width: parent.width
+                visible: root.hardwareState.privileged_helper === false || root.hardwareState.helper_outdated === true
+                text: root.t("helperUpdateRequired")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: Commons.Color.popups.text
+                opacity: 0.85
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
             }
 
             SectionCard {

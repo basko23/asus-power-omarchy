@@ -13,9 +13,7 @@ case "${1:-user}" in
       printf 'Refusing to build from a dirty working tree. Commit/stash changes or set ASUS_POWER_ALLOW_DIRTY=1.\n' >&2
       exit 1
     fi
-    if [[ "${ASUS_POWER_PREBUILT:-0}" != "1" || ! -x "$binary" ]]; then
-      cargo build --release --locked
-    fi
+    cargo build --release --locked
     install -Dm755 "$binary" "$local_bin"
     for file in manifest.json Panel.qml LimitRow.qml FanCurve.qml ModeEditor.qml InlineChoices.qml SectionCard.qml InfoHint.qml LaptopHero.qml i18n/en.json i18n/ru.json; do
       install -Dm644 "$file" "$plugin/$file"
@@ -24,7 +22,6 @@ case "${1:-user}" in
     "$local_bin" integrate enable
     ;;
   system)
-    test -x "$binary"
     if [[ -d .git ]]; then
       if [[ -n "$(git status --porcelain --untracked-files=no)" && "${ASUS_POWER_ALLOW_DIRTY:-0}" != "1" ]]; then
         printf 'Refusing to install root helper from a dirty working tree. Set ASUS_POWER_ALLOW_DIRTY=1 to override.\n' >&2
@@ -34,8 +31,18 @@ case "${1:-user}" in
         printf 'Checkout a pinned commit in detached HEAD (git checkout --detach <40-char-sha>) before installing as root, or set ASUS_POWER_ALLOW_BRANCH=1.\n' >&2
         exit 1
       fi
-      printf 'Installing root helper built from exact commit %s\n' "$(git rev-parse HEAD)"
+      expected_sha="$(git rev-parse HEAD)"
+      printf 'Building root helper from exact commit %s...\n' "$expected_sha"
+      cargo build --release --locked
+      built_sha="$("$binary" version | awk '{print $2}')"
+      if [[ "$built_sha" != "$expected_sha" ]]; then
+        printf 'Built binary commit (%s) does not match checkout (%s).\n' "$built_sha" "$expected_sha" >&2
+        exit 1
+      fi
+    else
+      cargo build --release --locked
     fi
+    test -x "$binary"
     sudo install -Dm755 "$binary" /usr/local/bin/asus-power-omarchy
     sudo install -Dm644 asus-power-omarchy.service /etc/systemd/system/asus-power-omarchy.service
     sudo install -Dm644 polkit/io.github.basko23.asus-power.policy /usr/share/polkit-1/actions/io.github.basko23.asus-power.policy

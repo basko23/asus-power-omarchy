@@ -197,7 +197,7 @@
   "polkitEnable": "Включить (Polkit)",
   "helperUpdateTitle": "Обновление системного помощника",
   "helperUpdateBtn": "Обновить",
-  "helperUpdateRequired": "Сначала нажмите «Обновить» в баннере системного помощника сверху.",
+  "helperUpdateRequired": "Выполните `./install.sh system` из зафиксированного git-коммита, чтобы установить или обновить системный помощник.",
   "missingDepsTitle": "Недостающие компоненты ASUS",
   "installPkg": "Установить %1",
   "hintMissingDeps": "Устанавливает опциональные системные пакеты ASUS, если их ещё нет: asusctl (лимит заряда и Aura), Cardwire (рекомендуемый движок гибридной графики и Smart-режим из AUR) или supergfxctl.",
