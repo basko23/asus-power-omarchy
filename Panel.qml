@@ -1340,6 +1340,105 @@ Panel {
               }
             }
 
+            // ===================== COMPACT DISPLAY CARD (POWER TAB) =====================
+            SectionCard {
+              width: parent.width
+              visible: root.tab === "power"
+              icon: "󰍹"
+              title: root.t("display")
+              hint: root.t("hintDisplay")
+              accentColor: Commons.Color.muted
+
+              headerRight: [
+                Rectangle {
+                  anchors.verticalCenter: parent.verticalCenter
+                  implicitWidth: hzPills.implicitWidth + Style.space(6)
+                  implicitHeight: Style.space(24)
+                  radius: Style.cornerRadius
+                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                  border.width: 1
+                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                  Row {
+                    id: hzPills
+                    anchors.centerIn: parent
+                    spacing: Style.space(3)
+
+                    Repeater {
+                      model: [
+                        { value: "low", label: root.t("lowHz") },
+                        { value: "high", label: root.t("highHz") },
+                        { value: "auto", label: root.t("sourceHz") }
+                      ]
+                      delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool active: preferences.automaticRefresh && modelData.value === "auto"
+                        implicitWidth: hzPillText.implicitWidth + Style.space(10)
+                        implicitHeight: Style.space(18)
+                        radius: Math.max(0, Style.cornerRadius - 2)
+                        color: active
+                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                          : (hzPillMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : "transparent")
+                        border.width: active ? 1 : 0
+                        border.color: Commons.Color.accent
+
+                        Text {
+                          id: hzPillText
+                          anchors.centerIn: parent
+                          text: modelData.label
+                          textFormat: Text.PlainText
+                          color: active ? Commons.Color.accent : Commons.Color.popups.text
+                          opacity: active ? 1.0 : 0.72
+                          font.family: Style.font.family
+                          font.pixelSize: Style.font.caption
+                          font.bold: active
+                        }
+                        MouseArea {
+                          id: hzPillMouse
+                          anchors.fill: parent
+                          hoverEnabled: true
+                          enabled: !actions.running
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: {
+                            preferences.automaticRefresh = modelData.value === "auto"
+                            root.call(["refresh", modelData.value], false)
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+
+              RowLayout {
+                width: parent.width
+                visible: root.hw.overdrive != null
+                spacing: Style.spacing.xs
+
+                Text {
+                  text: "Panel Overdrive"
+                  textFormat: Text.PlainText
+                  color: Commons.Color.popups.text
+                  opacity: 0.82
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+                InfoHint {
+                  title: "Panel Overdrive"
+                  hint: root.t("hintOverdrive")
+                }
+                Item { Layout.fillWidth: true; height: 1 }
+                ToggleSwitch {
+                  checked: root.hw.overdrive === 1
+                  enabled: root.writable
+                  opacity: enabled ? 1 : 0.45
+                  foreground: Commons.Color.popups.text
+                  trackHeight: 16
+                  onToggled: if (root.writable) root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
+                }
+              }
+            }
+
             // ===================== SHARED MODE EDITOR (FANS / POWER) =====================
             ModeEditor {
               id: editor
@@ -1369,73 +1468,7 @@ Panel {
               }
             }
 
-            // ===================== SYSTEM CPU FREQ & DISPLAY (POWER TAB) =====================
-            SectionCard {
-              width: parent.width
-              visible: root.tab === "power"
-              icon: "󰍹"
-              title: root.t("display")
-              hint: root.t("hintDisplay")
-              accentColor: Commons.Color.muted
-
-              headerRight: [
-                Text {
-                  visible: root.hw.overdrive != null
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: "Overdrive"
-                  textFormat: Text.PlainText
-                  color: Commons.Color.popups.text
-                  opacity: 0.78
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.bodySmall
-                },
-                ToggleSwitch {
-                  visible: root.hw.overdrive != null
-                  anchors.verticalCenter: parent.verticalCenter
-                  checked: root.hw.overdrive === 1
-                  enabled: root.writable
-                  opacity: enabled ? 1 : 0.45
-                  foreground: Commons.Color.popups.text
-                  trackHeight: 18
-                  onToggled: if (root.writable) root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
-                },
-                InfoHint {
-                  visible: root.hw.overdrive != null
-                  anchors.verticalCenter: parent.verticalCenter
-                  title: "Panel Overdrive"
-                  hint: root.t("hintOverdrive")
-                }
-              ]
-
-              RowLayout {
-                width: parent.width
-                spacing: Style.spacing.xs
-                Repeater {
-                  model: [
-                    { value: "low", label: root.t("lowHz") },
-                    { value: "high", label: root.t("highHz") },
-                    { value: "auto", label: root.t("sourceHz") }
-                  ]
-                  delegate: Button {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
-                    text: modelData.label
-                    implicitHeight: Style.space(30)
-                    fontSize: Style.font.bodySmall
-                    selected: preferences.automaticRefresh && modelData.value === "auto"
-                    bordered: true
-                    focusable: true
-                    enabled: !actions.running
-                    onClicked: {
-                      preferences.automaticRefresh = modelData.value === "auto"
-                      root.call(["refresh", modelData.value], false)
-                    }
-                  }
-                }
-              }
-            }
-
+            // ===================== SYSTEM CPU FREQ (POWER TAB) =====================
             SectionCard {
               width: parent.width
               visible: root.tab === "power" && root.hardwareState.frequency != null
