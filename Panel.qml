@@ -146,6 +146,7 @@ Panel {
   property string hintTitle: ""
   property string hintBody: ""
   property var hintOwner: null
+  property int hintX: 0
   property int hintY: 0
 
   function setHint(title, body, owner) {
@@ -153,8 +154,10 @@ Panel {
     hintTitle = String(title ?? "")
     hintBody = String(body ?? "")
     if (owner && popout.loadedContent && typeof owner.mapToItem === "function") {
-      const pt = owner.mapToItem(popout.loadedContent, 0, 0)
-      hintY = Math.max(0, Math.round(pt.y))
+      const cardPt = popout.loadedContent.mapToItem(null, 0, 0)
+      const itemPt = owner.mapToItem(null, 0, 0)
+      hintX = Math.max(Style.space(8), Math.round(cardPt.x) - Style.spacing.popupPadding - Style.space(10))
+      hintY = Math.max(Style.space(8), Math.round(itemPt.y))
     }
   }
   function clearHint(owner) {
@@ -1352,7 +1355,7 @@ Panel {
       adjustment: PopupAdjustment.Slide
       edges: Edges.Top | Edges.Left
       gravity: Edges.Bottom | Edges.Left
-      rect.x: -Style.space(8)
+      rect.x: root.hintX
       rect.y: Math.max(Style.space(8), Math.min(root.hintY, Math.max(Style.space(8), popout.height - hintPopup.implicitHeight - Style.space(8))))
       rect.width: 1
       rect.height: 1
