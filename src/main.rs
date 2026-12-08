@@ -74,6 +74,7 @@ struct Status {
     privileged_helper: bool,
     helper_outdated: bool,
     polkit_configured: bool,
+    deps: serde_json::Value,
     laptop: laptop::Laptop,
     saved_profile: bool,
     thermal_target: Option<u32>,
@@ -287,12 +288,24 @@ fn hwmon_power_w(chip: &str) -> Option<f64> {
 }
 
 fn total_power_w(gpu_live: Option<&Gpu>) -> Option<f64> {
-    if let Some(bat_uw) = read::<u64>("/sys/class/power_supply/BAT0/power_now")
-        && bat_uw > 0
-    {
-        return Some(bat_uw as f64 / 1_000_000.0);
+    for bat in laptop::power_supply("Battery") {
+        if let Some(bat_uw) = read::<u64>(bat.join("power_now"))
+            && bat_uw > 0
+        {
+            return Some(bat_uw as f64 / 1_000_000.0);
+        }
+        if let (Some(curr_ua), Some(volt_uv)) = (
+            read::<u64>(bat.join("current_now")),
+            read::<u64>(bat.join("voltage_now")),
+        ) && curr_ua > 0
+            && volt_uv > 0
+        {
+            return Some((curr_ua as f64 * volt_uv as f64) / 1_000_000_000_000.0);
+        }
     }
-    let apu = hwmon_power_w("amdgpu");
+    let apu = ["amdgpu", "i915", "xe"]
+        .into_iter()
+        .find_map(hwmon_power_w);
     let dgpu = gpu_live.and_then(|g| g.power);
     match (apu, dgpu) {
         (Some(a), Some(d)) => Some(a + d),
@@ -310,7 +323,7 @@ fn cpu_temperature() -> Option<f64> {
             let path = entry.path();
             let name = read::<String>(path.join("name"))?;
             match name.as_str() {
-                "k10temp" | "coretemp" => {
+                "k10temp" | "zenpower" | "coretemp" => {
                     read::<i32>(path.join("temp1_input")).map(|v| f64::from(v) / 1000.0)
                 }
                 _ => None,
@@ -409,6 +422,11 @@ fn status() -> Status {
             }
         },
         polkit_configured: Path::new(POLKIT_ACTION).is_file(),
+        deps: serde_json::json!({
+            "asusctl": Path::new("/usr/bin/asusctl").is_file(),
+            "cardwire": Path::new("/usr/bin/cardwire").is_file(),
+            "supergfxctl": Path::new("/usr/bin/supergfxctl").is_file()
+        }),
     }
 }
 
@@ -600,11 +618,34 @@ fn run(args: &[&str]) -> Result<()> {
             }
             fs::write(POLKIT_ACTION, POLKIT_ACTION_XML).map_err(|e| e.to_string())?;
             fs::write(POLKIT_RULE, POLKIT_RULE_JS).map_err(|e| e.to_string())?;
-            let _ = command("/usr/bin/pkill", &["-f", "/usr/local/bin/asus-power-omarchy mode-select"]);
+            let _ = command("/usr/bin/pkill", &["-f", "^/usr/local/bin/asus-power-omarchy mode-select"]);
             let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
             let _ = command("/usr/bin/systemctl", &["enable", "--now", "asus-power-omarchy.service"]);
             let _ = command("/usr/bin/systemctl", &["restart", "asus-power-omarchy.service"]);
             Ok(())
+        }
+        ["install-dep", pkg @ ("asusctl" | "supergfxctl")] => {
+            command("/usr/bin/pacman", &["-S", "--needed", "--noconfirm", pkg])?;
+            if *pkg == "asusctl" {
+                let _ = command("/usr/bin/systemctl", &["enable", "--now", "asusd.service"]);
+            }
+            Ok(())
+        }
+        ["install-dep-aur", "cardwire"] => {
+            let helper = ["/usr/bin/yay", "/usr/bin/paru"]
+                .into_iter()
+                .find(|p| Path::new(p).is_file())
+                .ok_or("Install yay or paru first to install Cardwire from the AUR.")?;
+            let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
+            if Path::new(launcher).is_file() {
+                Command::new(launcher)
+                    .arg(format!("{helper} -S --needed cardwire && sudo systemctl enable --now cardwired.service"))
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            } else {
+                Err(format!("Run `{helper} -S cardwire` in a terminal to install Cardwire."))
+            }
         }
         ["polkit-install"] => {
             if let Some(parent) = Path::new(POLKIT_ACTION).parent() {

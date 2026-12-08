@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# One-command installer for ASUS Power (Omarchy Shell Plugin)
+set -euo pipefail
+
+REPO_URL="${ASUS_POWER_REPO:-https://github.com/basko23/asus-power-omarchy.git}"
+INSTALL_DIR="${ASUS_POWER_DIR:-$HOME/.local/share/asus-power-omarchy}"
+
+export PATH="$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$PATH"
+
+log() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+err() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+command -v git >/dev/null 2>&1 || err "git is required. Install it with: sudo pacman -S git"
+
+if ! command -v cargo >/dev/null 2>&1; then
+  log "Rust toolchain (cargo) not found; installing..."
+  if command -v mise >/dev/null 2>&1; then
+    mise use -g rust@latest
+    export PATH="$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$PATH"
+  elif command -v pacman >/dev/null 2>&1; then
+    sudo pacman -S --needed --noconfirm rust
+  else
+    err "Install Rust (cargo) first: https://rustup.rs"
+  fi
+fi
+
+if [[ -d "$INSTALL_DIR/.git" ]]; then
+  log "Updating existing checkout in $INSTALL_DIR..."
+  git -C "$INSTALL_DIR" pull --ff-only
+else
+  log "Cloning ASUS Power into $INSTALL_DIR..."
+  mkdir -p "$(dirname "$INSTALL_DIR")"
+  git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+fi
+
+cd "$INSTALL_DIR"
+
+log "Building release binary and installing Omarchy plugin..."
+./install.sh user
+
+log "Installing system helper, systemd daemon, and Polkit rule..."
+if [[ -t 0 ]] && command -v sudo >/dev/null 2>&1; then
+  ./install.sh system
+elif command -v pkexec >/dev/null 2>&1; then
+  pkexec "$HOME/.local/bin/asus-power-omarchy" system-install
+else
+  log "Skipping system helper install (run '$INSTALL_DIR/install.sh system' or click Enable in the plugin)."
+fi
+
+if command -v omarchy-restart-shell >/dev/null 2>&1; then
+  log "Restarting Omarchy shell..."
+  omarchy-restart-shell >/dev/null 2>&1 || true
+fi
+
+log "ASUS Power installed! Click the gauge icon in your Omarchy bar to open it."

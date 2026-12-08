@@ -582,6 +582,60 @@ Panel {
               ]
             }
 
+            SectionCard {
+              width: parent.width
+              visible: root.hardwareState.deps != null && (
+                root.hardwareState.deps.asusctl === false
+                || (root.hardwareState.gpu_available === true && root.hardwareState.deps.cardwire === false)
+                || (root.hardwareState.gpu_available === true && root.hardwareState.deps.cardwire === false && root.hardwareState.deps.supergfxctl === false)
+              )
+              icon: "󰏗"
+              title: root.t("missingDepsTitle")
+              hint: root.t("hintMissingDeps")
+              accentColor: Commons.Color.warning
+
+              RowLayout {
+                width: parent.width
+                spacing: Style.spacing.xs
+
+                Button {
+                  visible: root.hardwareState.deps?.asusctl === false
+                  Layout.fillWidth: true
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  text: root.t("installPkg").arg("asusctl")
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable
+                  onClicked: root.call(["install-dep", "asusctl"], true)
+                }
+
+                Button {
+                  visible: root.hardwareState.gpu_available === true && root.hardwareState.deps?.cardwire === false
+                  Layout.fillWidth: true
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  text: root.t("installPkg").arg("Cardwire")
+                  bordered: true
+                  focusable: true
+                  enabled: !actions.running
+                  onClicked: root.call(["install-dep-aur", "cardwire"], false)
+                }
+
+                Button {
+                  visible: root.hardwareState.gpu_available === true && root.hardwareState.deps?.cardwire === false && root.hardwareState.deps?.supergfxctl === false
+                  Layout.fillWidth: true
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  text: root.t("installPkg").arg("supergfxctl")
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable
+                  onClicked: root.call(["install-dep", "supergfxctl"], true)
+                }
+              }
+            }
+
             // ===================== OVERVIEW TAB =====================
             Column {
               width: parent.width

@@ -39,7 +39,7 @@ pub(crate) struct Laptop {
     platform_ppt: Option<crate::Limit>,
 }
 
-fn power_supply(kind: &str) -> Vec<PathBuf> {
+pub(crate) fn power_supply(kind: &str) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = fs::read_dir("/sys/class/power_supply")
         .into_iter()
         .flatten()

@@ -1,55 +1,115 @@
 # ASUS Power for Omarchy
 
-**ASUS Power** is an Omarchy shell plugin and Rust system controller for ASUS ROG and TUF laptops on Linux. It provides per-mode performance tuning, custom fan curves, CPU thermal targets, GPU engine switching, display controls, and Aura keyboard lighting directly from the Omarchy bar.
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![Built with Rust](https://img.shields.io/badge/Backend-Rust-orange.svg)](Cargo.toml)
+[![Omarchy Shell Plugin](https://img.shields.io/badge/Omarchy-Quickshell%20Plugin-green.svg)](manifest.json)
+[![Languages](https://img.shields.io/badge/i18n-EN%20%7C%20RU-brightgreen.svg)](i18n/)
 
-## Features
+Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **ASUS ROG, TUF, Zenbook, and ProArt** laptops on Linux — live telemetry, custom performance modes, 8-point fan curves, fan dust purge, hybrid GPU switching (`Firmware` / `Cardwire` / `Supergfx`), Aura RGB lighting with per-game profiles, and hardware ROG/Fan key actions.
 
-- **Performance modes:** Built-in `Silent`, `Balanced`, and `Turbo` modes plus custom named modes with independent settings.
-- **AC & battery automation:** Assign different modes to **Plugged in (AC)** and **On battery**, with automatic switching and resume recovery.
-- **Per-mode fan curves:** Custom 8-point curves for CPU, GPU, and mid fans via `asus_custom_fan_curve` hwmon, with monotonic safety floors.
-- **CPU power & thermal control:** Separate AC and battery PPT limits (`SPL`, `SPPT`, `FPPT`, `APU`, `Platform`), CPU boost policy, CPU governor, frequency ceiling, and a 75–95 °C CPU temperature target (software power feedback + optional `asus_smu` kernel module for supported AMD Ryzen CPUs).
-- **NVIDIA & GPU engine switching:** Unified switching between **Firmware** (`asus-armoury`), **Cardwire** (`cardwired` eBPF for `Eco`, `Standard`, and `Smart`), and **Supergfx** (`supergfxd`), plus per-GPU power/clock limits and NVIDIA Dynamic Boost / temperature targets.
-- **Display & battery:** Built-in display refresh rate (`Low`, `High`, or AC-dependent `Auto`), panel overdrive, and battery charge threshold (`40–100%` + one-time 100% charge).
-- **Keyboard & special keys:** Aura lighting effects via `asusd` or direct `hidraw` (`0x5D`) / TUF sysfs fallback, sensor-driven modes (`temperature`, `battery`, `power`, `gpu`), saved lighting profiles with per-game process matching, and `evdev` handling for the **ROG** and **Fan** keys.
-- **Localization:** English (`en`) and Russian (`ru`) translations following Omarchy's live language setting.
+---
 
-## Installation
-
-Build and install the user plugin and local binary:
+## Quick Install (One Command)
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/quick-install.sh | bash
+```
+
+> The script installs Rust (if needed), builds the release binary, installs the Omarchy plugin (`io.github.basko23.asus-power`), registers the systemd daemon + Polkit rule for passwordless clicks, and restarts `omarchy-shell`.
+>
+> Missing optional ASUS packages (`asusctl`, `Cardwire`, `supergfxctl`) are detected automatically and can be installed with one click right from the plugin.
+
+---
+
+## Screenshots
+
+| Overview | Fans & Dust Purge |
+| :---: | :---: |
+| ![Overview](docs/screenshots/overview.png) | ![Fans](docs/screenshots/fans.png) |
+
+| Power & Modes | Keyboard & Aura RGB |
+| :---: | :---: |
+| ![Power](docs/screenshots/power.png) | ![Keyboard](docs/screenshots/keyboard.png) |
+
+---
+
+## Key Features
+
+### Performance Modes & Power Tuning
+- **4 Built-in System Modes (read-only):**
+  - **`Extra Silent`** (`󰖔`) — ultra-low-power mode: ASUS `quiet` profile, CPU Boost off, 1800 MHz ceiling, 75 °C SMU target, minimum firmware PPT, GPU `Eco` (iGPU only), 60 Hz display refresh, Overdrive off, and `PCIe ASPM = powersupersave`.
+  - **`Silent`** (`󰌪`), **`Balanced`** (`󰾅`), **`Turbo`** (``) — 1:1 stock ASUS ACPI `platform_profile` modes (`quiet`, `balanced`, `performance`) without software overrides.
+- **Unlimited Custom Modes (up to 16):** clone any mode, pick a custom Nerd Font icon, and bind per-mode CPU Boost/EPP, Governor, CPU frequency ceiling, SMU thermal target (75–95 °C), separate AC/Battery PPT wattage limits (`SPL`, `SPPT`, `FPPT`, `APU`, `Platform`), RTX clock cap, PCIe ASPM policy, GPU mode, display refresh rate, and Panel Overdrive.
+- **AC / Battery Auto-Switch:** automatically switches between your chosen plugged-in and battery modes when power changes.
+- **Compact Icons Mode:** toggle "Icons only" to show compact mode icons in the panel and display the active mode icon directly on the Omarchy top bar button.
+
+### Cooling & Fans
+- **Interactive 8-Point Fan Curves** (`CPU`, `GPU`, `Mid`) with live drag callouts and factory curve reset.
+- **Fan Dust Purge:** spin all laptop fans at **100% max speed** for **10 / 20 / 30 seconds** with a live countdown, then automatically restore your active mode's fan curves.
+- **Safety Guardrails:** curves are strictly monotonic and always reach 100% by 95 °C.
+
+### Hybrid Graphics (`FW` / `Cardwire` / `SGX`)
+- One-click switching between **Eco**, **Standard**, **Optimized**, **Smart** (Cardwire), and **Ultimate** (MUX laptops).
+- **Cardwire Smart App Allowlist:** choose which apps may wake the NVIDIA RTX GPU while everything else stays on the iGPU at 0 W.
+- **RTX Sleep in Standard (`AQ_DRM_DEVICES`):** one-click toggle writing `~/.config/uwsm/env.d/80-asus-power-igpu` so Hyprland stops holding `/dev/nvidia0` open.
+- **Zero-Wake Telemetry:** NVIDIA telemetry is only queried when PCIe runtime status is `active`, never waking a sleeping dGPU.
+
+### Keyboard, Aura RGB & Special Keys
+- **Brightness (`Off / 1 / 2 / 3`)**, static/dynamic Aura effects (`static`, `breathe`, `rainbow`, `pulse`, etc.) via `asusd` or direct USB HID (`0x5D`) fallback, and 4-zone color control.
+- **Sensor-Driven Lighting:** color the keyboard dynamically by CPU temperature, battery level, power source, or GPU mode.
+- **Named Aura Profiles + Per-Game Auto-Switch:** bind any keyboard profile to a game process name.
+- **Hardware ROG & Fan (`Fn+F5`) Keys:** native `evdev` listener configurable right from the Keyboard tab.
+
+### Polish & Localization
+- **Live Omarchy Theme Integration:** follows your active Omarchy theme colors (`Commons.Color.*`) with zero hardcoded colors.
+- **Full EN / RU Localization** and hover tooltips explaining every mode and control.
+- **In-Plugin Dependency Installer:** detects missing `asusctl`, `Cardwire` (AUR), or `supergfxctl` and lets you install them directly from the UI.
+
+---
+
+## Supported ASUS Hardware
+
+Designed for any Linux ASUS laptop exposing standard kernel interfaces (`asus-nb-wmi` / `asus-armoury` / `platform_profile`):
+
+| Hardware Feature | Support |
+| :--- | :--- |
+| **CPUs** | AMD Ryzen (`k10temp` / `zenpower`, `amd_pstate_epp`, SMU thermal) & Intel Core (`coretemp`, `intel_pstate`) |
+| **GPUs** | Hybrid AMD/Intel + NVIDIA RTX (`Firmware`, `Cardwire`, `Supergfx`), MUX (`Ultimate`) & non-MUX laptops, iGPU-only models |
+| **Batteries** | Any system battery (`BAT0`, `BAT1`, `BATT`), automatically filtering out wireless mouse/keyboard batteries (`scope == "Device"`) |
+| **Power & Fans** | `asus-armoury` PPT/NV limits, `asus_custom_fan_curve` (1, 2, or 3 fans), `asus` hwmon RPMs |
+| **Keyboards** | 1-zone, 4-zone, and per-key ASUS Aura (via `asusd` or direct USB HID `0x5D`) + TUF sysfs fallback |
+
+---
+
+## Security & Safety
+
+- **Zero Shell Execution:** the Rust backend never invokes `/bin/sh` or `bash`; every external helper uses an explicit absolute path (`/usr/bin/...`).
+- **Scoped Polkit Rule:** passwordless execution is restricted strictly to `io.github.basko23.asus-power.control` for active local users in the `wheel` group.
+- **Strict Input Validation:** all JSON payloads use `#[serde(deny_unknown_fields)]`, bounded sizes, allowlisted package names (`asusctl`, `supergfxctl`, `cardwire`), and firmware-enforced min/max wattage and temperature ranges.
+- **Thermal & Fan Safety:** fan curves are clamped to safe monotonic ramps reaching 100% duty at critical temperatures; SMU thermal limits are clamped to 75–95 °C.
+
+---
+
+## Manual Install & Uninstall
+
+### Manual Install
+
+```bash
+git clone https://github.com/basko23/asus-power-omarchy.git
+cd asus-power-omarchy
 ./install.sh user
-```
-
-Install the privileged system helper and systemd service (`asus-power-omarchy.service`):
-
-```bash
 ./install.sh system
+omarchy-restart-shell
 ```
 
-To disable the service and restore the stock Omarchy dGPU widget:
+### Disable / Uninstall
 
 ```bash
 ./install.sh disable
-```
-
-### Optional AMD Ryzen SMU kernel module
-
-For hardware-level CPU temperature ceilings on supported AMD Ryzen laptops, build and load the GPL-2.0-only kernel module in `smu/`:
-
-```bash
-./smu/install.sh
-```
-
-## Verification
-
-```bash
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-omarchy plugin validate ~/.config/omarchy/plugins/io.github.basko23.asus-power
-omarchy agent look plugin ~/.config/omarchy/plugins/io.github.basko23.asus-power
+rm -rf ~/.config/omarchy/plugins/io.github.basko23.asus-power ~/.local/bin/asus-power-omarchy
+omarchy-restart-shell
 ```
 
 ## License
 
-Userspace Rust and QML code is licensed under **GPL-3.0-only** (see [LICENSE](LICENSE)). The optional kernel module in `smu/` is licensed under **GPL-2.0-only**.
+GPL-3.0-only — see [LICENSE](LICENSE).

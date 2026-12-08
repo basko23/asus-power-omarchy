@@ -335,7 +335,9 @@ fn aura_color(mode: &str) -> Option<String> {
             }
         }
         "battery" => {
-            let percent = read::<u32>("/sys/class/power_supply/BAT0/capacity")?;
+            let percent = laptop::power_supply("Battery")
+                .into_iter()
+                .find_map(|path| read::<u32>(path.join("capacity")))?;
             blend(
                 &[(15.0, RED), (50.0, AMBER), (100.0, GREEN)],
                 percent.into(),
