@@ -444,13 +444,13 @@ fn powerd_dc_unsupported() -> bool {
     .is_some_and(|log| journal_indicates_dc_power_limits_unsupported(&log))
 }
 
-fn mark_powerd_paused(paused: bool) {
-    if let Ok(mut config) = load()
-        && config.powerd_paused_on_battery != paused
-    {
+fn mark_powerd_paused(paused: bool) -> Result<()> {
+    let mut config = load()?;
+    if config.powerd_paused_on_battery != paused {
         config.powerd_paused_on_battery = paused;
-        let _ = save(config);
+        save(config)?;
     }
+    Ok(())
 }
 
 pub(crate) fn restore_paused_powerd() {
@@ -479,27 +479,42 @@ struct PowerdContext {
     active: bool,
 }
 
-fn next_powerd_paused_state(
+fn reconcile_powerd_state(
     ctx: PowerdContext,
     dc_unsupported: impl FnOnce() -> bool,
+    mut persist_paused: impl FnMut(bool) -> Result<()>,
     stop_service: impl FnOnce() -> bool,
     start_service: impl FnOnce() -> bool,
 ) -> bool {
     if !ctx.enabled {
+        if ctx.paused {
+            return persist_paused(false).is_err();
+        }
         return false;
     }
     if ctx.in_eco {
         return ctx.paused;
     }
     if ctx.ac == Some(false) {
-        if ctx.active && dc_unsupported() && stop_service() {
+        if ctx.active && dc_unsupported() {
+            // Persist recovery obligation BEFORE stopping the service so a failed write
+            // or crash can never strand nvidia-powerd stopped without a retry record.
+            if persist_paused(true).is_err() {
+                return ctx.paused;
+            }
+            if stop_service() {
+                return true;
+            }
+            if !ctx.paused {
+                return persist_paused(false).is_err();
+            }
             return true;
         }
         return ctx.paused;
     }
     if ctx.ac == Some(true) && ctx.paused {
         if ctx.active || start_service() {
-            return false;
+            return persist_paused(false).is_err();
         }
         return true;
     }
@@ -518,12 +533,15 @@ fn reattach() -> Result<()> {
     let on_battery = laptop::ac() == Some(false);
     for name in NVIDIA_SERVICES {
         if enabled(name) {
-            if name == "nvidia-powerd.service" && on_battery && powerd_dc_unsupported() {
-                mark_powerd_paused(true);
+            if name == "nvidia-powerd.service"
+                && on_battery
+                && powerd_dc_unsupported()
+                && mark_powerd_paused(true).is_ok()
+            {
                 continue;
             }
             if service(name, "start").is_ok() && name == "nvidia-powerd.service" {
-                mark_powerd_paused(false);
+                let _ = mark_powerd_paused(false);
             }
         }
     }
@@ -860,7 +878,7 @@ pub(crate) fn watch() {
                     let final_mode = configured_mode(engine);
                     let svc_enabled = enabled("nvidia-powerd.service");
                     let svc_active = svc_enabled && active("nvidia-powerd.service");
-                    let next_paused = next_powerd_paused_state(
+                    let next_paused = reconcile_powerd_state(
                         PowerdContext {
                             paused: latest.powerd_paused_on_battery,
                             ac,
@@ -878,20 +896,15 @@ pub(crate) fn watch() {
                                 detected
                             }
                         },
+                        |paused| {
+                            latest.powerd_paused_on_battery = paused;
+                            save(latest)
+                        },
                         || service("nvidia-powerd.service", "stop").is_ok(),
                         || service("nvidia-powerd.service", "start").is_ok()
                             && active("nvidia-powerd.service"),
                     );
-                    if next_paused != latest.powerd_paused_on_battery {
-                        latest.powerd_paused_on_battery = next_paused;
-                        let _ = save(latest);
-                    }
-                    last = Some((
-                        latest.engine,
-                        latest.target,
-                        latest.powerd_paused_on_battery,
-                        ac,
-                    ));
+                    last = Some((latest.engine, latest.target, next_paused, ac));
                 }
                 deadline = Instant::now() + Duration::from_secs(15);
             }
@@ -939,9 +952,10 @@ mod tests {
     }
 
     #[test]
-    fn powerd_pause_state_persists_across_failed_restarts_and_eco_mode() {
-        // Stopping on battery marks paused.
-        let paused = next_powerd_paused_state(
+    fn powerd_pause_state_persists_before_stop_and_recovers_on_ac() {
+        let events = std::cell::RefCell::new(Vec::new());
+        // Persist happens strictly BEFORE stop_service is called.
+        let paused = reconcile_powerd_state(
             PowerdContext {
                 paused: false,
                 ac: Some(false),
@@ -950,13 +964,42 @@ mod tests {
                 active: true,
             },
             || true,
-            || true,
+            |p| {
+                events.borrow_mut().push(if p { "save(true)" } else { "save(false)" });
+                Ok(())
+            },
+            || {
+                events.borrow_mut().push("stop");
+                true
+            },
             || false,
         );
         assert!(paused);
+        assert_eq!(*events.borrow(), vec!["save(true)", "stop"]);
+
+        // Failed state write prevents stopping the service.
+        let mut stopped = false;
+        let unchanged = reconcile_powerd_state(
+            PowerdContext {
+                paused: false,
+                ac: Some(false),
+                in_eco: false,
+                enabled: true,
+                active: true,
+            },
+            || true,
+            |_| Err("disk full".into()),
+            || {
+                stopped = true;
+                true
+            },
+            || false,
+        );
+        assert!(!unchanged);
+        assert!(!stopped);
 
         // Entering Eco keeps paused state until actually restored on AC.
-        let still_paused_in_eco = next_powerd_paused_state(
+        let still_paused_in_eco = reconcile_powerd_state(
             PowerdContext {
                 paused,
                 ac: Some(false),
@@ -965,13 +1008,14 @@ mod tests {
                 active: false,
             },
             || true,
+            |_| Ok(()),
             || false,
             || false,
         );
         assert!(still_paused_in_eco);
 
         // Failed start on AC keeps paused=true so watch() retries.
-        let retry_after_failure = next_powerd_paused_state(
+        let retry_after_failure = reconcile_powerd_state(
             PowerdContext {
                 paused: still_paused_in_eco,
                 ac: Some(true),
@@ -980,13 +1024,14 @@ mod tests {
                 active: false,
             },
             || true,
+            |_| Ok(()),
             || false,
             || false,
         );
         assert!(retry_after_failure);
 
         // Successful start on AC clears paused=false.
-        let restored = next_powerd_paused_state(
+        let restored = reconcile_powerd_state(
             PowerdContext {
                 paused: retry_after_failure,
                 ac: Some(true),
@@ -995,6 +1040,7 @@ mod tests {
                 active: false,
             },
             || true,
+            |_| Ok(()),
             || false,
             || true,
         );
