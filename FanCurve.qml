@@ -73,10 +73,10 @@ Item {
 
   Rectangle {
     anchors.fill: parent
-    radius: Style.radii.sm
+    radius: Style.cornerRadius
     color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
     border.width: 1
-    border.color: Style.borderFor(Commons.Color.popups.text)
+    border.color: Commons.Color.popups.border
     opacity: root.enabled ? 0.55 : 0.35
   }
 

@@ -289,17 +289,17 @@ Panel {
     property bool accentValue: false
     Layout.fillWidth: true
     Layout.preferredWidth: 1
-    implicitHeight: tileColumn.implicitHeight + Style.spacing.sm * 2
-    radius: Style.radii.sm
+    implicitHeight: tileColumn.implicitHeight + Style.spacing.xs * 2
+    radius: Style.cornerRadius
     color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
     border.width: 1
-    border.color: Style.borderFor(Commons.Color.popups.text)
+    border.color: Commons.Color.popups.border
 
     ColumnLayout {
       id: tileColumn
       anchors.fill: parent
-      anchors.margins: Style.spacing.sm
-      spacing: 2
+      anchors.margins: Style.spacing.xs
+      spacing: 1
 
       Text {
         Layout.fillWidth: true
@@ -318,7 +318,7 @@ Panel {
         elide: Text.ElideRight
         color: parent.parent.accentValue ? Commons.Color.accent : Commons.Color.popups.text
         font.family: Style.font.family
-        font.pixelSize: Style.font.body
+        font.pixelSize: Style.font.bodySmall
         font.bold: true
       }
     }
@@ -332,8 +332,8 @@ Panel {
     open: root.opened
     yielding: root.rootAction && actions.running
     focusTarget: popout.loadedContent
-    contentWidth: popout.fittedContentWidth(Style.space(500))
-    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(650))
+    contentWidth: popout.fittedContentWidth(Style.space(450))
+    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(620))
 
     content: FocusScope {
       property bool editingMode: editor.dirty
@@ -347,19 +347,19 @@ Panel {
       ColumnLayout {
         id: frame
         anchors.fill: parent
-        spacing: Style.spacing.md
+        spacing: Style.spacing.sm
 
         ColumnLayout {
           id: header
           Layout.fillWidth: true
-          spacing: Style.spacing.md
+          spacing: Style.spacing.sm
 
           PanelHero {
             Layout.fillWidth: true
             foreground: Commons.Color.popups.text
             title: root.t("title")
             meta: (root.hw.model ?? "").replace(/\b([A-Z0-9]+)_\1$/i, "$1")
-            metaOpacity: 0.85
+            metaOpacity: 0.8
             iconComponent: Component {
               Text {
                 text: root.icon
@@ -435,7 +435,7 @@ Panel {
 
               RowLayout {
                 width: parent.width
-                spacing: Style.spacing.sm
+                spacing: Style.spacing.xs
 
                 MetricTile {
                   label: root.hw.ac === false ? root.t("battery") : root.t("ac")
@@ -450,12 +450,12 @@ Panel {
                 }
                 MetricTile {
                   visible: root.hw.fan_rpms?.cpu != null
-                  label: root.t("cpuFanLabel")
+                  label: root.t("cpuFan")
                   value: root.reading(root.hw.fan_rpms?.cpu ?? 0) + " RPM"
                 }
                 MetricTile {
                   visible: root.hw.fan_rpms?.gpu != null
-                  label: root.t("gpuFanLabel")
+                  label: root.t("gpuFan")
                   value: root.reading(root.hw.fan_rpms?.gpu ?? 0) + " RPM"
                 }
               }
@@ -467,7 +467,7 @@ Panel {
               }
               Flow {
                 width: parent.width
-                spacing: Style.spacing.sm
+                spacing: Style.spacing.xs
                 Repeater {
                   model: root.catalog.modes ?? []
                   delegate: Button {
@@ -484,14 +484,31 @@ Panel {
 
               PanelSeparator { width: parent.width }
 
-              PanelSectionHeader {
+              RowLayout {
                 width: parent.width
-                foreground: Commons.Color.popups.text
-                text: root.t("gpuMode")
+                spacing: Style.spacing.sm
+
+                PanelSectionHeader {
+                  Layout.fillWidth: true
+                  foreground: Commons.Color.popups.text
+                  text: root.t("gpuMode")
+                }
+                Dropdown {
+                  showLabel: false
+                  Layout.preferredWidth: Style.space(138)
+                  rowHeight: Style.space(30)
+                  enabled: root.writable
+                  opacity: enabled ? 1 : 0.55
+                  value: root.hardwareState.gpu_state?.engine ?? ""
+                  options: [{ value: "firmware", label: "Firmware" }]
+                    .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
+                    .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
+                  onChanged: value => root.call(["gpu-engine", value], true)
+                }
               }
               Flow {
                 width: parent.width
-                spacing: Style.spacing.sm
+                spacing: Style.spacing.xs
                 Repeater {
                   model: root.hardwareState.gpu_state?.choices ?? []
                   delegate: Button {
@@ -502,7 +519,7 @@ Panel {
                       || root.hw.gpu_backend === "supergfxd" && ["eco", "standard"].includes(modelData.mode))
                     focusable: true
                     bordered: true
-                    opacity: enabled ? 1 : 0.55
+                    opacity: enabled ? 1 : 0.5
                     onClicked: {
                       if (root.writable) root.call(["gpu-mode", modelData.mode], true)
                       else root.call(["gpu-mode", modelData.mode === "eco" ? "integrated" : "hybrid"], false)
@@ -519,32 +536,41 @@ Panel {
                 visible: text !== ""
                 textFormat: Text.PlainText
                 color: Commons.Color.popups.text
-                opacity: 0.72
+                opacity: 0.68
                 font.family: Style.font.family
-                font.pixelSize: Style.font.bodySmall
+                font.pixelSize: Style.font.caption
                 wrapMode: Text.Wrap
-              }
-
-              PanelSectionHeader {
-                width: parent.width
-                foreground: Commons.Color.popups.text
-                text: root.t("gpuEngine")
-              }
-              ButtonGroup {
-                value: root.hardwareState.gpu_state?.engine ?? ""
-                options: [{ value: "firmware", label: "Firmware" }]
-                  .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
-                  .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
-                enabled: root.writable
-                onChanged: value => root.call(["gpu-engine", value], true)
               }
 
               PanelSeparator { width: parent.width }
 
-              PanelSectionHeader {
+              RowLayout {
                 width: parent.width
-                foreground: Commons.Color.popups.text
-                text: root.t("display")
+                spacing: Style.spacing.sm
+
+                PanelSectionHeader {
+                  Layout.fillWidth: true
+                  foreground: Commons.Color.popups.text
+                  text: root.t("display")
+                }
+                Text {
+                  visible: root.hw.overdrive != null
+                  text: "Overdrive"
+                  textFormat: Text.PlainText
+                  color: Commons.Color.popups.text
+                  opacity: 0.78
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                }
+                ToggleSwitch {
+                  visible: root.hw.overdrive != null
+                  checked: root.hw.overdrive === 1
+                  enabled: root.writable
+                  opacity: enabled ? 1 : 0.45
+                  foreground: Commons.Color.popups.text
+                  trackHeight: 18
+                  onToggled: if (root.writable) root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
+                }
               }
               ButtonGroup {
                 options: [
@@ -557,15 +583,6 @@ Panel {
                   preferences.automaticRefresh = value === "auto"
                   root.call(["refresh", value], false)
                 }
-              }
-              Button {
-                visible: root.hw.overdrive != null
-                text: root.t(root.hw.overdrive === 1 ? "overdriveOff" : "overdriveOn")
-                focusable: true
-                bordered: true
-                selected: root.hw.overdrive === 1
-                enabled: root.writable
-                onClicked: root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
               }
 
               PanelSeparator { width: parent.width; visible: root.hw.aura === true }
@@ -583,11 +600,23 @@ Panel {
               }
 
               PanelSeparator { width: parent.width; visible: root.hw.charge_limit != null }
-              PanelSectionHeader {
+              RowLayout {
                 width: parent.width
-                visible: root.hw.battery != null && root.hw.charge_limit != null
-                foreground: Commons.Color.popups.text
-                text: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
+                visible: root.hw.charge_limit != null
+                spacing: Style.spacing.sm
+
+                PanelSectionHeader {
+                  Layout.fillWidth: true
+                  foreground: Commons.Color.popups.text
+                  text: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
+                }
+                Button {
+                  visible: root.hw.asusctl === true
+                  text: root.t("chargeOnce")
+                  bordered: true
+                  focusable: true
+                  onClicked: root.call(["charge-once"], false)
+                }
               }
               LimitRow {
                 width: parent.width
@@ -599,13 +628,6 @@ Panel {
                 writable: root.hw.asusctl === true && !actions.running
                 onApply: value => root.call(["charge", value], false)
               }
-              Button {
-                visible: root.hw.charge_limit != null && root.hw.asusctl === true
-                text: root.t("chargeOnce")
-                bordered: true
-                focusable: true
-                onClicked: root.call(["charge-once"], false)
-              }
             }
 
             // ===================== KEYBOARD TAB =====================
@@ -614,114 +636,103 @@ Panel {
               visible: root.tab === "keyboard"
               spacing: Style.spacing.md
 
-              PanelSectionHeader {
-                width: parent.width
-                visible: root.hw.aura === true
-                foreground: Commons.Color.popups.text
-                text: root.t("keyboardBrightness")
-              }
-              ButtonGroup {
-                visible: root.hw.aura === true
-                value: ["off", "low", "med", "high"][root.hw.keyboard ?? -1] ?? ""
-                options: ["off", "low", "med", "high"].map(value => ({ value, label: root.t(value) }))
-                onChanged: value => root.call(["keyboard", value], false)
-              }
-
               Column {
                 id: auraEffect
                 visible: (root.hw.aura_modes?.length ?? 0) > 0
                 width: parent.width
                 spacing: Style.spacing.sm
 
-                PanelSeparator { width: parent.width }
-                PanelSectionHeader {
+                RowLayout {
                   width: parent.width
-                  foreground: Commons.Color.popups.text
-                  text: root.t("lightingEffect")
+                  spacing: Style.spacing.sm
+
+                  Dropdown {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 2
+                    label: root.t("lightingEffect")
+                    value: root.effect
+                    options: (root.hw.aura_modes ?? []).concat(
+                      (root.hw.aura_modes ?? []).includes("static") ? ["temperature", "battery", "power", "gpu"] : []
+                    ).map(effect => ({ value: effect, label: root.t(effect) }))
+                    onChanged: value => root.effect = value
+                  }
+                  Dropdown {
+                    visible: !["static", "pulse", "comet", "flash", "temperature", "battery", "power", "gpu"].includes(root.effect)
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    label: root.t("speedLabel")
+                    value: root.auraSpeed
+                    options: [
+                      { value: "slow", label: root.t("speedSlow") },
+                      { value: "normal", label: root.t("speedNormal") },
+                      { value: "fast", label: root.t("speedFast") }
+                    ]
+                    onChanged: value => root.auraSpeed = value
+                  }
                 }
-                InlineChoices {
+
+                Flow {
                   width: parent.width
-                  value: root.effect
-                  options: (root.hw.aura_modes ?? []).concat(
-                    (root.hw.aura_modes ?? []).includes("static") ? ["temperature", "battery", "power", "gpu"] : []
-                  ).map(effect => ({ value: effect, label: root.t(effect) }))
-                  onChosen: value => root.effect = value
-                }
-              }
+                  spacing: Style.spacing.sm
 
-              ButtonGroup {
-                visible: auraEffect.visible && !["static", "pulse", "comet", "flash", "temperature", "battery", "power", "gpu"].includes(root.effect)
-                value: root.auraSpeed
-                options: [
-                  { value: "slow", label: root.t("speedSlow") },
-                  { value: "normal", label: root.t("speedNormal") },
-                  { value: "fast", label: root.t("speedFast") }
-                ]
-                onChanged: value => root.auraSpeed = value
-              }
-
-              Flow {
-                width: parent.width
-                visible: auraEffect.visible
-                spacing: Style.spacing.sm
-
-                Row {
-                  spacing: Style.spacing.xs
-                  visible: !["rainbow-cycle", "rainbow-wave", "rain", "temperature", "battery", "power", "gpu"].includes(root.effect)
-                  Rectangle {
-                    width: Style.space(28)
-                    height: Style.space(28)
-                    anchors.verticalCenter: parent.verticalCenter
-                    radius: Style.radii.sm
-                    color: root.hexColor(colorOne.text, "#44BAFF")
-                    border.width: 1
-                    border.color: Style.borderFor(Commons.Color.popups.text)
-                  }
-                  TextField {
-                    id: colorOne
-                    width: Style.space(92)
-                    placeholderText: "44BAFF"
-                  }
-                }
-                Row {
-                  spacing: Style.spacing.xs
-                  visible: ["breathe", "stars"].includes(root.effect)
-                  Rectangle {
-                    width: Style.space(28)
-                    height: Style.space(28)
-                    anchors.verticalCenter: parent.verticalCenter
-                    radius: Style.radii.sm
-                    color: root.hexColor(colorTwo.text, "#FFD044")
-                    border.width: 1
-                    border.color: Style.borderFor(Commons.Color.popups.text)
-                  }
-                  TextField {
-                    id: colorTwo
-                    width: Style.space(92)
-                    placeholderText: "FFD044"
-                  }
-                }
-                Button {
-                  text: root.applyLabel
-                  focusable: true
-                  bordered: true
-                  enabled: !actions.running && (!["temperature", "battery", "power", "gpu"].includes(root.effect) || root.writable)
-                  onClicked: {
-                    if (["temperature", "battery", "power", "gpu"].includes(root.effect)) {
-                      root.call(["aura-auto", root.effect], true)
-                    } else {
-                      let args = ["aura-effect", root.effect, root.auraSpeed, colorOne.text || "44BAFF"]
-                      if (colorTwo.visible) args.push(colorTwo.text || "FFD044")
-                      root.call(args, false)
+                  Row {
+                    spacing: Style.spacing.xs
+                    visible: !["rainbow-cycle", "rainbow-wave", "rain", "temperature", "battery", "power", "gpu"].includes(root.effect)
+                    Rectangle {
+                      width: Style.space(28)
+                      height: Style.space(28)
+                      anchors.verticalCenter: parent.verticalCenter
+                      radius: Style.cornerRadius
+                      color: root.hexColor(colorOne.text, "#44BAFF")
+                      border.width: 1
+                      border.color: Commons.Color.popups.border
+                    }
+                    TextField {
+                      id: colorOne
+                      width: Style.space(86)
+                      placeholderText: "44BAFF"
                     }
                   }
-                }
-                Button {
-                  visible: root.hardwareState.privileged_helper === true
-                  text: root.t("auraManual")
-                  bordered: true
-                  focusable: true
-                  onClicked: root.call(["aura-auto", "off"], true)
+                  Row {
+                    spacing: Style.spacing.xs
+                    visible: ["breathe", "stars"].includes(root.effect)
+                    Rectangle {
+                      width: Style.space(28)
+                      height: Style.space(28)
+                      anchors.verticalCenter: parent.verticalCenter
+                      radius: Style.cornerRadius
+                      color: root.hexColor(colorTwo.text, "#FFD044")
+                      border.width: 1
+                      border.color: Commons.Color.popups.border
+                    }
+                    TextField {
+                      id: colorTwo
+                      width: Style.space(86)
+                      placeholderText: "FFD044"
+                    }
+                  }
+                  Button {
+                    text: root.applyLabel
+                    focusable: true
+                    bordered: true
+                    enabled: !actions.running && (!["temperature", "battery", "power", "gpu"].includes(root.effect) || root.writable)
+                    onClicked: {
+                      if (["temperature", "battery", "power", "gpu"].includes(root.effect)) {
+                        root.call(["aura-auto", root.effect], true)
+                      } else {
+                        let args = ["aura-effect", root.effect, root.auraSpeed, colorOne.text || "44BAFF"]
+                        if (colorTwo.visible) args.push(colorTwo.text || "FFD044")
+                        root.call(args, false)
+                      }
+                    }
+                  }
+                  Button {
+                    visible: root.hardwareState.privileged_helper === true
+                    text: root.t("auraManual")
+                    bordered: true
+                    focusable: true
+                    onClicked: root.call(["aura-auto", "off"], true)
+                  }
                 }
               }
 
@@ -735,27 +746,27 @@ Panel {
                   foreground: Commons.Color.popups.text
                   text: root.t("auraZones")
                 }
-                ButtonGroup {
-                  value: root.auraZone
-                  options: (root.hw.aura_zones ?? []).map(zone => ({
-                    value: String(zone), label: root.reading(zone)
-                  }))
-                  onChanged: value => root.auraZone = value
-                }
                 Row {
                   spacing: Style.spacing.sm
+                  ButtonGroup {
+                    value: root.auraZone
+                    options: (root.hw.aura_zones ?? []).map(zone => ({
+                      value: String(zone), label: root.reading(zone)
+                    }))
+                    onChanged: value => root.auraZone = value
+                  }
                   Rectangle {
                     width: Style.space(28)
                     height: Style.space(28)
                     anchors.verticalCenter: parent.verticalCenter
-                    radius: Style.radii.sm
+                    radius: Style.cornerRadius
                     color: root.hexColor(zoneColor.text, "#44BAFF")
                     border.width: 1
-                    border.color: Style.borderFor(Commons.Color.popups.text)
+                    border.color: Commons.Color.popups.border
                   }
                   TextField {
                     id: zoneColor
-                    width: Style.space(102)
+                    width: Style.space(90)
                     placeholderText: "44BAFF"
                   }
                   Button {
@@ -806,9 +817,9 @@ Panel {
                   delegate: RowLayout {
                     required property var modelData
                     width: parent.width
-                    spacing: Style.spacing.sm
+                    spacing: Style.spacing.xs
                     Button {
-                      text: modelData.name + (modelData.game ? " (" + modelData.game + ")" : "")
+                      text: modelData.name
                       selected: root.hardwareState.active_aura_profile === modelData.name
                       bordered: true
                       focusable: true
@@ -823,8 +834,9 @@ Panel {
                       enabled: root.writable
                       onAccepted: root.call(["aura-game-bind", modelData.name, text.trim() || "off"], true)
                     }
-                    Button {
-                      text: root.t("delete")
+                    PanelActionButton {
+                      iconText: "󰆴"
+                      tooltipText: root.t("delete")
                       bordered: true
                       focusable: true
                       enabled: root.writable
@@ -839,36 +851,37 @@ Panel {
                 width: parent.width
                 spacing: Style.spacing.sm
                 PanelSeparator { width: parent.width }
-                PanelSectionHeader {
+                RowLayout {
                   width: parent.width
-                  foreground: Commons.Color.popups.text
-                  text: root.t("rogKey")
-                }
-                InlineChoices {
-                  width: parent.width
-                  enabled: root.writable
-                  value: root.hardwareState.keys?.rog_key ?? "open"
-                  options: [
-                    { value: "open", label: root.t("keyOpen") },
-                    { value: "next", label: root.t("keyNext") },
-                    { value: "none", label: root.t("keyNone") }
-                  ]
-                  onChosen: value => root.call(["rog-key", value], true)
-                }
-                PanelSectionHeader {
-                  width: parent.width
-                  foreground: Commons.Color.popups.text
-                  text: root.t("fanKey")
-                }
-                InlineChoices {
-                  width: parent.width
-                  enabled: root.writable
-                  value: root.hardwareState.keys?.fan_key ?? "none"
-                  options: [
-                    { value: "next", label: root.t("keyNext") },
-                    { value: "none", label: root.t("keyNone") }
-                  ]
-                  onChosen: value => root.call(["fan-key", value], true)
+                  spacing: Style.spacing.sm
+
+                  Dropdown {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    label: root.t("rogKey")
+                    enabled: root.writable
+                    opacity: enabled ? 1 : 0.55
+                    value: root.hardwareState.keys?.rog_key ?? "open"
+                    options: [
+                      { value: "open", label: root.t("keyOpen") },
+                      { value: "next", label: root.t("keyNext") },
+                      { value: "none", label: root.t("keyNone") }
+                    ]
+                    onChanged: value => root.call(["rog-key", value], true)
+                  }
+                  Dropdown {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    label: root.t("fanKey")
+                    enabled: root.writable
+                    opacity: enabled ? 1 : 0.55
+                    value: root.hardwareState.keys?.fan_key ?? "none"
+                    options: [
+                      { value: "next", label: root.t("keyNext") },
+                      { value: "none", label: root.t("keyNone") }
+                    ]
+                    onChanged: value => root.call(["fan-key", value], true)
+                  }
                 }
               }
             }
@@ -877,7 +890,7 @@ Panel {
             Column {
               width: parent.width
               visible: root.tab === "power"
-              spacing: Style.spacing.md
+              spacing: Style.spacing.sm
 
               PanelSectionHeader {
                 width: parent.width
@@ -885,45 +898,30 @@ Panel {
                 text: root.t("autoPowerModes")
               }
 
-              Repeater {
-                model: [
-                  { id: "ac", title: root.t("pluggedIn"), active: root.hw.ac === true, mode: root.catalog.mode_ac },
-                  { id: "battery", title: root.t("onBattery"), active: root.hw.ac === false, mode: root.catalog.mode_battery }
-                ]
-                delegate: Column {
-                  required property var modelData
-                  width: parent.width
-                  spacing: Style.spacing.sm
+              RowLayout {
+                width: parent.width
+                spacing: Style.spacing.sm
 
-                  RowLayout {
-                    width: parent.width
-                    Text {
-                      Layout.fillWidth: true
-                      text: modelData.title
-                      textFormat: Text.PlainText
-                      color: Commons.Color.popups.text
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.body
-                      font.bold: true
-                    }
-                    Text {
-                      visible: modelData.active
-                      text: root.t("inUse")
-                      textFormat: Text.PlainText
-                      color: Commons.Color.accent
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.bodySmall
-                      font.bold: true
-                    }
-                  }
-                  InlineChoices {
-                    width: parent.width
-                    value: String(modelData.mode ?? "")
-                    options: (root.catalog.modes ?? []).map(mode => ({
-                      value: mode.id, label: mode.name, enabled: !actions.running && (mode.builtin || root.writable)
-                    }))
-                    onChosen: value => root.assignMode(root.catalog.modes.find(mode => mode.id === Number(value)), modelData.id)
-                  }
+                Dropdown {
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  label: root.t("pluggedIn") + (root.hw.ac === true ? " · " + root.t("inUse") : "")
+                  enabled: !actions.running
+                  value: String(root.catalog.mode_ac ?? "")
+                  options: (root.catalog.modes ?? []).filter(m => m.builtin || root.writable)
+                    .map(m => ({ value: String(m.id), label: m.name }))
+                  onChanged: value => root.assignMode((root.catalog.modes ?? []).find(m => m.id === Number(value)), "ac")
+                }
+
+                Dropdown {
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  label: root.t("onBattery") + (root.hw.ac === false ? " · " + root.t("inUse") : "")
+                  enabled: !actions.running
+                  value: String(root.catalog.mode_battery ?? "")
+                  options: (root.catalog.modes ?? []).filter(m => m.builtin || root.writable)
+                    .map(m => ({ value: String(m.id), label: m.name }))
+                  onChanged: value => root.assignMode((root.catalog.modes ?? []).find(m => m.id === Number(value)), "battery")
                 }
               }
 
@@ -959,7 +957,7 @@ Panel {
               }
             }
 
-            // ===================== SYSTEM CPU FREQ & BATTERY (POWER TAB) =====================
+            // ===================== SYSTEM CPU FREQ & GPU LIMITS (POWER TAB) =====================
             Column {
               width: parent.width
               visible: root.tab === "power"
@@ -986,33 +984,38 @@ Panel {
 
               PanelSeparator { width: parent.width; visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null }
 
-              PanelSectionHeader {
+              RowLayout {
                 width: parent.width
                 visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null
-                foreground: Commons.Color.popups.text
-                text: root.t("graphicsReadings")
-              }
-              Button {
-                visible: root.hardwareState.gpu_available === true
-                text: root.t("readGpu")
-                focusable: true
-                bordered: true
-                enabled: !actions.running
-                onClicked: root.call(["gpu"], false)
+                spacing: Style.spacing.sm
+
+                PanelSectionHeader {
+                  Layout.fillWidth: true
+                  foreground: Commons.Color.popups.text
+                  text: root.t("graphicsReadings")
+                }
+                Button {
+                  visible: root.hardwareState.gpu_available === true
+                  text: root.t("readGpu")
+                  focusable: true
+                  bordered: true
+                  enabled: !actions.running
+                  onClicked: root.call(["gpu"], false)
+                }
               }
               Rectangle {
                 width: parent.width
                 visible: root.gpu.name !== undefined
-                implicitHeight: gpuReadout.implicitHeight + Style.spacing.md * 2
-                radius: Style.radii.sm
+                implicitHeight: gpuReadout.implicitHeight + Style.spacing.sm * 2
+                radius: Style.cornerRadius
                 color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
                 border.width: 1
-                border.color: Style.borderFor(Commons.Color.popups.text)
+                border.color: Commons.Color.popups.border
 
                 Text {
                   id: gpuReadout
                   anchors.fill: parent
-                  anchors.margins: Style.spacing.md
+                  anchors.margins: Style.spacing.sm
                   textFormat: Text.PlainText
                   text: (root.gpu.name ?? "") + "\n" + root.t("gpuReadings")
                     .arg(root.gpu.power == null ? "—" : root.reading(root.gpu.power, 1))
@@ -1021,7 +1024,7 @@ Panel {
                   wrapMode: Text.Wrap
                   color: Commons.Color.popups.text
                   font.family: Style.font.family
-                  font.pixelSize: Style.font.body
+                  font.pixelSize: Style.font.bodySmall
                 }
               }
               LimitRow {
@@ -1049,7 +1052,7 @@ Panel {
               Flow {
                 width: parent.width
                 visible: root.gpu.name !== undefined
-                spacing: Style.spacing.sm
+                spacing: Style.spacing.xs
                 Button {
                   text: root.t("resetPower")
                   bordered: true
@@ -1091,12 +1094,11 @@ Panel {
 
         RowLayout {
           id: editorFooter
-          visible: root.modePage
+          visible: root.modePage && editor.dirty
           Layout.fillWidth: true
           spacing: Style.spacing.sm
 
           Text {
-            visible: root.modePage && editor.dirty
             Layout.fillWidth: true
             text: root.t("unsavedChanges")
             textFormat: Text.PlainText
@@ -1106,10 +1108,7 @@ Panel {
             font.bold: true
           }
 
-          Item { visible: root.modePage && !editor.dirty; Layout.fillWidth: true; height: 1 }
-
           Button {
-            visible: root.modePage && editor.dirty
             text: root.t("discard")
             bordered: true
             focusable: true
@@ -1118,12 +1117,11 @@ Panel {
           }
 
           Button {
-            visible: root.modePage
             text: root.applyLabel
-            Layout.minimumWidth: Style.space(96)
+            Layout.minimumWidth: Style.space(88)
             bordered: true
-            selected: editor.dirty
-            enabled: editor.editable && editor.dirty
+            selected: true
+            enabled: editor.editable
             focusable: true
             onClicked: editor.submit()
           }
@@ -1134,17 +1132,17 @@ Panel {
           Layout.fillWidth: true
           visible: (root.statusKey !== "" && root.statusKey !== "fanInfo")
             || root.hardwareState.privileged_helper === false
-          implicitHeight: feedback.implicitHeight + Style.spacing.sm * 2
-          radius: Style.radii.sm
+          implicitHeight: feedback.implicitHeight + Style.spacing.xs * 2
+          radius: Style.cornerRadius
           color: Style.selectedFillFor(Commons.Color.popups.text,
             root.failed ? Commons.Color.urgent : Commons.Color.accent)
           border.width: 1
-          border.color: root.failed ? Commons.Color.urgent : Style.borderFor(Commons.Color.popups.text)
+          border.color: root.failed ? Commons.Color.urgent : Commons.Color.popups.border
 
           Text {
             id: feedback
             anchors.fill: parent
-            anchors.margins: Style.spacing.sm
+            anchors.margins: Style.spacing.xs
             textFormat: Text.PlainText
             text: root.statusKey !== "" && root.statusKey !== "fanInfo"
               ? root.t(root.statusKey) + (root.output !== "" ? "\n" + root.output : "")

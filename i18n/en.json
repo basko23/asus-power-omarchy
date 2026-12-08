@@ -51,6 +51,7 @@
   "optimizedHelperHint": "Optimized · Requires the system helper.",
   "keyboardBrightness": "Keyboard brightness",
   "lightingEffect": "Lighting effect",
+  "speedLabel": "Speed",
   "speedSlow": "Slow",
   "speedNormal": "Normal",
   "speedFast": "Fast",
