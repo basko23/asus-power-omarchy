@@ -15,7 +15,7 @@ Rectangle {
   property alias headerRight: rightSlot.data
 
   width: parent ? parent.width : Style.space(420)
-  implicitHeight: outerColumn.implicitHeight + Style.spacing.md * 2
+  implicitHeight: outerColumn.implicitHeight + Style.spacing.lg * 2
   radius: Style.cornerRadius
   color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.055)
   border.width: 1
@@ -39,8 +39,8 @@ Rectangle {
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: parent.top
-    anchors.margins: Style.spacing.md
-    spacing: Style.spacing.sm
+    anchors.margins: Style.spacing.lg
+    spacing: Style.spacing.md
 
     RowLayout {
       id: headerRow

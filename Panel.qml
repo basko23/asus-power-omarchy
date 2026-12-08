@@ -418,8 +418,8 @@ Panel {
     open: root.opened
     yielding: root.rootAction && actions.running
     focusTarget: popout.loadedContent
-    contentWidth: popout.fittedContentWidth(Style.space(460))
-    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(640))
+    contentWidth: popout.fittedContentWidth(Style.space(485))
+    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(690))
 
     content: FocusScope {
       property bool editingMode: editor.dirty
@@ -511,17 +511,17 @@ Panel {
           Column {
             id: stack
             width: scroll.width
-            spacing: Style.spacing.md
+            spacing: Style.spacing.lg
 
             // ===================== OVERVIEW TAB =====================
             Column {
               width: parent.width
               visible: root.tab === "main"
-              spacing: Style.spacing.md
+              spacing: Style.spacing.lg
 
               RowLayout {
                 width: parent.width
-                spacing: Style.spacing.xs
+                spacing: Style.spacing.sm
 
                 MetricTile {
                   label: "CPU"
@@ -639,8 +639,8 @@ Panel {
                   Rectangle {
                     id: engineBar
                     anchors.verticalCenter: parent.verticalCenter
-                    implicitWidth: enginePills.implicitWidth + Style.space(6)
-                    implicitHeight: Style.space(22)
+                    implicitWidth: enginePills.implicitWidth + Style.space(8)
+                    implicitHeight: Style.space(24)
                     radius: Style.cornerRadius
                     color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
                     border.width: 1
@@ -656,7 +656,7 @@ Panel {
                     Row {
                       id: enginePills
                       anchors.centerIn: parent
-                      spacing: Style.space(3)
+                      spacing: Style.space(4)
 
                       Repeater {
                         model: [{ value: "firmware", label: "FW" }]
@@ -665,8 +665,8 @@ Panel {
                         delegate: Rectangle {
                           required property var modelData
                           readonly property bool active: (root.hardwareState.gpu_state?.engine ?? "") === modelData.value
-                          implicitWidth: pillText.implicitWidth + Style.space(8)
-                          implicitHeight: Style.space(16)
+                          implicitWidth: pillText.implicitWidth + Style.space(10)
+                          implicitHeight: Style.space(18)
                           radius: Math.max(0, Style.cornerRadius - 2)
                           color: active
                             ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
