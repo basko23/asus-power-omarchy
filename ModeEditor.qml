@@ -112,13 +112,19 @@ Column {
     title: root.t("performanceModes")
     hint: root.t("hintPerformanceModes")
 
-    Flow {
+    GridLayout {
       width: parent.width
-      spacing: Style.spacing.xs
+      columns: Math.min(3, Math.max(1, (root.catalog?.modes ?? []).length))
+      columnSpacing: Style.spacing.xs
+      rowSpacing: Style.spacing.xs
       Repeater {
         model: root.catalog?.modes ?? []
         delegate: Button {
           required property var modelData
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          implicitHeight: Style.space(30)
+          fontSize: Style.font.bodySmall
           text: modelData.name
           selected: modelData.id === root.selectedMode
           bordered: true
@@ -382,15 +388,29 @@ Column {
       }
     ]
 
-    ButtonGroup {
+    RowLayout {
+      width: parent.width
       visible: root.mode.power_apply === true
-      enabled: root.editable
-      value: root.powerGroup
-      options: [
-        { value: "ppt", label: root.t("pluggedIn") },
-        { value: "ppt_battery", label: root.t("onBattery") }
-      ]
-      onChanged: choice => root.powerGroup = choice
+      spacing: Style.spacing.xs
+      Repeater {
+        model: [
+          { value: "ppt", label: root.t("pluggedIn") },
+          { value: "ppt_battery", label: root.t("onBattery") }
+        ]
+        delegate: Button {
+          required property var modelData
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          implicitHeight: Style.space(28)
+          fontSize: Style.font.bodySmall
+          text: modelData.label
+          selected: root.powerGroup === modelData.value
+          bordered: true
+          focusable: true
+          enabled: root.editable
+          onClicked: root.powerGroup = modelData.value
+        }
+      }
     }
 
     Repeater {

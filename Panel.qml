@@ -494,13 +494,17 @@ Panel {
                 title: root.t("performanceMode")
                 hint: root.t("hintPerformanceMode")
 
-                Flow {
+                GridLayout {
                   width: parent.width
-                  spacing: Style.spacing.xs
+                  columns: Math.min(3, Math.max(1, (root.catalog.modes ?? []).length))
+                  columnSpacing: Style.spacing.xs
+                  rowSpacing: Style.spacing.xs
                   Repeater {
                     model: root.catalog.modes ?? []
                     delegate: Button {
                       required property var modelData
+                      Layout.fillWidth: true
+                      Layout.preferredWidth: 1
                       text: modelData.name
                       implicitHeight: Style.space(30)
                       fontSize: Style.font.bodySmall
@@ -522,8 +526,8 @@ Panel {
                 headerRight: [
                   Dropdown {
                     showLabel: false
-                    width: Style.space(132)
-                    rowHeight: Style.space(28)
+                    width: Style.space(126)
+                    rowHeight: Style.space(26)
                     enabled: root.writable
                     opacity: enabled ? 1 : 0.55
                     value: root.hardwareState.gpu_state?.engine ?? ""
@@ -539,7 +543,7 @@ Panel {
                   }
                 ]
 
-                Flow {
+                RowLayout {
                   width: parent.width
                   spacing: Style.spacing.xs
                   Repeater {
@@ -547,6 +551,8 @@ Panel {
                     delegate: Button {
                       id: gpuBtn
                       required property var modelData
+                      Layout.fillWidth: true
+                      Layout.preferredWidth: 1
                       text: root.gpuModeName(modelData.mode)
                       implicitHeight: Style.space(30)
                       fontSize: Style.font.bodySmall
@@ -555,7 +561,7 @@ Panel {
                         || root.hw.gpu_backend === "supergfxd" && ["eco", "standard"].includes(modelData.mode))
                       focusable: true
                       bordered: true
-                      opacity: enabled ? 1 : 0.5
+                      opacity: enabled ? 1 : 0.45
                       onClicked: {
                         if (root.writable) root.call(["gpu-select", modelData.mode], true)
                         else root.call(["gpu-mode", modelData.mode === "eco" ? "integrated" : "hybrid"], false)
@@ -563,7 +569,7 @@ Panel {
                       HoverHandler { id: gpuBtnHover }
                       PanelToolTip {
                         visible: gpuBtnHover.hovered
-                        delay: 280
+                        delay: 250
                         timeout: 20000
                         width: Style.space(310)
                         text: root.gpuModeName(modelData.mode) + "\n\n"
@@ -572,20 +578,6 @@ Panel {
                       }
                     }
                   }
-                }
-                Text {
-                  width: parent.width
-                  text: (root.hardwareState.gpu_state?.choices ?? []).filter(choice => choice.reason)
-                    .map(choice => root.gpuModeName(choice.mode) + " · " + choice.reason)
-                    .concat(!root.hardwareState.privileged_helper && root.hardwareState.gpu_state?.modes?.includes("optimized")
-                      ? [root.t("optimizedHelperHint")] : []).join("\n")
-                  visible: text !== ""
-                  textFormat: Text.PlainText
-                  color: Commons.Color.popups.text
-                  opacity: 0.68
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                  wrapMode: Text.Wrap
                 }
               }
 
@@ -623,17 +615,31 @@ Panel {
                   }
                 ]
 
-                ButtonGroup {
-                  fontSize: Style.font.bodySmall
-                  options: [
-                    { value: "low", label: root.t("lowHz") },
-                    { value: "high", label: root.t("highHz") },
-                    { value: "auto", label: root.t("sourceHz") }
-                  ]
-                  value: preferences.automaticRefresh ? "auto" : ""
-                  onChanged: function(value) {
-                    preferences.automaticRefresh = value === "auto"
-                    root.call(["refresh", value], false)
+                RowLayout {
+                  width: parent.width
+                  spacing: Style.spacing.xs
+                  Repeater {
+                    model: [
+                      { value: "low", label: root.t("lowHz") },
+                      { value: "high", label: root.t("highHz") },
+                      { value: "auto", label: root.t("sourceHz") }
+                    ]
+                    delegate: Button {
+                      required property var modelData
+                      Layout.fillWidth: true
+                      Layout.preferredWidth: 1
+                      text: modelData.label
+                      implicitHeight: Style.space(30)
+                      fontSize: Style.font.bodySmall
+                      selected: preferences.automaticRefresh && modelData.value === "auto"
+                      bordered: true
+                      focusable: true
+                      enabled: !actions.running
+                      onClicked: {
+                        preferences.automaticRefresh = modelData.value === "auto"
+                        root.call(["refresh", modelData.value], false)
+                      }
+                    }
                   }
                 }
               }
@@ -644,11 +650,26 @@ Panel {
                 title: root.t("keyboardBrightness")
                 hint: root.t("hintKeyboardBrightness")
 
-                ButtonGroup {
-                  fontSize: Style.font.bodySmall
-                  value: ["off", "low", "med", "high"][root.hw.keyboard ?? -1] ?? ""
-                  options: ["off", "low", "med", "high"].map(value => ({ value, label: root.t(value) }))
-                  onChanged: value => root.call(["keyboard", value], false)
+                RowLayout {
+                  width: parent.width
+                  spacing: Style.spacing.xs
+                  Repeater {
+                    model: ["off", "low", "med", "high"]
+                    delegate: Button {
+                      required property string modelData
+                      required property int index
+                      Layout.fillWidth: true
+                      Layout.preferredWidth: 1
+                      text: root.t(modelData)
+                      implicitHeight: Style.space(30)
+                      fontSize: Style.font.bodySmall
+                      selected: (root.hw.keyboard ?? -1) === index
+                      bordered: true
+                      focusable: true
+                      enabled: !actions.running
+                      onClicked: root.call(["keyboard", modelData], false)
+                    }
+                  }
                 }
               }
 
@@ -1085,11 +1106,15 @@ Panel {
                 writable: root.writable
                 onApply: value => root.call(["gpu-clock", 210, value], true)
               }
-              Flow {
+              RowLayout {
                 width: parent.width
                 visible: root.gpu.name !== undefined
                 spacing: Style.spacing.xs
                 Button {
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
                   text: root.t("resetPower")
                   bordered: true
                   focusable: true
@@ -1097,6 +1122,10 @@ Panel {
                   onClicked: root.call(["gpu-power-reset"], true)
                 }
                 Button {
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
                   text: root.t("resetClock")
                   bordered: true
                   focusable: true
