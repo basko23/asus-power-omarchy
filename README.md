@@ -11,16 +11,18 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ## Install / Update / Uninstall
 
-### Install (`v1.0.6`)
+### Install (`v1.0.7`)
+
+Copy the 40-character verified commit SHA from the [Omarchy Plugin Marketplace](https://omarchyplugins.com/) listing (or the [latest GitHub Release](https://github.com/basko23/asus-power-omarchy/releases/latest)) and replace `COMMIT_SHA`:
 
 ```sh
-git clone https://github.com/basko23/asus-power-omarchy.git && cd asus-power-omarchy && git checkout --detach 07021d840c3b35faea2107811a0e2ae520aba86e && ./install.sh user && ./install.sh system && omarchy-restart-shell
+git clone https://github.com/basko23/asus-power-omarchy.git && cd asus-power-omarchy && git checkout --detach COMMIT_SHA && ./install.sh install
 ```
 
 ### Update
 
 ```sh
-cd asus-power-omarchy && git fetch origin && git checkout --detach 07021d840c3b35faea2107811a0e2ae520aba86e && ./install.sh user && ./install.sh system && omarchy-restart-shell
+cd asus-power-omarchy && git fetch origin && git checkout --detach COMMIT_SHA && ./install.sh install
 ```
 
 ### Uninstall (Restores Pre-Install State Automatically)
@@ -63,7 +65,7 @@ Live Omarchy theme integration (`Tokyo Night` · `Catppuccin Latte` · `Gruvbox`
 ### Hybrid Graphics (`FW` / `Cardwire` / `SGX`)
 - One-click switching between **Eco**, **Standard**, **Optimized**, **Smart** (Cardwire), and **Ultimate** (MUX laptops).
 - **Cardwire Smart App Allowlist:** choose which apps may wake the NVIDIA RTX GPU while everything else stays on the iGPU at 0 W.
-- **RTX Sleep in Standard (`AQ_DRM_DEVICES`):** one-click toggle writing `~/.config/uwsm/env.d/80-asus-power-igpu`, which dynamically resolves the stable iGPU PCI path at login to a colon-free `/dev/dri/cardN` node (verified as an existing char device) so Hyprland stops holding `/dev/nvidia0` open without breaking Aquamarine.
+- **RTX Sleep in Standard (`AQ_DRM_DEVICES` + Mesa EGL):** one-click toggle writing `~/.config/uwsm/env.d/80-asus-power-igpu`, which dynamically resolves the stable iGPU PCI path at login to a colon-free `/dev/dri/cardN` node and selects `50_mesa.json` for EGL so Hyprland stops waking `/dev/nvidia0` and the RTX enters `D3cold` (`0 W`) in Standard mode while Vulkan/Proton games still see it.
 - **Zero-Wake Telemetry:** NVIDIA telemetry is only queried when PCIe runtime status is `active`, never waking a sleeping dGPU.
 
 ### Keyboard, Aura RGB & Special Keys

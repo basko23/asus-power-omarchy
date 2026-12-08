@@ -73,6 +73,7 @@ struct Status {
     privileged_helper: bool,
     helper_outdated: bool,
     polkit_configured: bool,
+    source_dir: Option<String>,
     deps: serde_json::Value,
     laptop: laptop::Laptop,
     saved_profile: bool,
@@ -421,6 +422,12 @@ fn status() -> Status {
             }
         },
         polkit_configured: Path::new(POLKIT_ACTION).is_file(),
+        source_dir: env::var_os("HOME").and_then(|home| {
+            let p = PathBuf::from(home)
+                .join(".config/omarchy/plugins/io.github.basko23.asus-power/.source-dir");
+            let dir = fs::read_to_string(p).ok()?.trim().to_owned();
+            (!dir.is_empty() && Path::new(&dir).join("install.sh").is_file()).then_some(dir)
+        }),
         deps: serde_json::json!({
             "asusctl": Path::new("/usr/bin/asusctl").is_file(),
             "cardwire": Path::new("/usr/bin/cardwire").is_file(),
@@ -622,7 +629,7 @@ fn check_update() -> Result<serde_json::Value> {
 }
 
 fn update_plugin() -> Result<()> {
-    let url = "https://github.com/basko23/asus-power-omarchy/releases/latest";
+    let url = "https://github.com/basko23/asus-power-omarchy";
     if Path::new("/usr/bin/xdg-open").is_file() {
         Command::new("/usr/bin/xdg-open")
             .arg(url)
@@ -630,7 +637,7 @@ fn update_plugin() -> Result<()> {
             .map_err(|e| e.to_string())?;
         Ok(())
     } else {
-        Err(format!("Open {url} to view the latest release."))
+        Err(format!("Open {url} to view update instructions."))
     }
 }
 

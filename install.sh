@@ -8,6 +8,13 @@ local_bin="$HOME/.local/bin/asus-power-omarchy"
 plugin="$HOME/.config/omarchy/plugins/io.github.basko23.asus-power"
 
 case "${1:-user}" in
+  install)
+    "$0" user
+    "$0" system
+    if command -v omarchy-restart-shell >/dev/null 2>&1; then
+      omarchy-restart-shell >/dev/null 2>&1 || true
+    fi
+    ;;
   user)
     if [[ -d .git && -n "$(git status --porcelain --untracked-files=no)" && "${ASUS_POWER_ALLOW_DIRTY:-0}" != "1" ]]; then
       printf 'Refusing to build from a dirty working tree. Commit/stash changes or set ASUS_POWER_ALLOW_DIRTY=1.\n' >&2
@@ -18,6 +25,7 @@ case "${1:-user}" in
     for file in manifest.json Panel.qml LimitRow.qml FanCurve.qml ModeEditor.qml InlineChoices.qml SectionCard.qml InfoHint.qml LaptopHero.qml i18n/en.json i18n/ru.json; do
       install -Dm644 "$file" "$plugin/$file"
     done
+    printf '%s\n' "$PWD" > "$plugin/.source-dir"
     omarchy plugin validate "$plugin"
     "$local_bin" integrate enable
     ;;
@@ -85,7 +93,7 @@ case "${1:-user}" in
     fi
     ;;
   *)
-    printf 'Usage: %s [user|system|disable|uninstall]\n' "$0" >&2
+    printf 'Usage: %s [install|user|system|disable|uninstall]\n' "$0" >&2
     exit 2
     ;;
 esac

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "asus-power-omarchy"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "serde",
  "serde_json",

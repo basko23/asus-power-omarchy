@@ -68,6 +68,7 @@ Panel {
     reloadableId: "asus.power.preferences"
     property bool automaticRefresh: false
     property bool iconOnlyModes: false
+    property bool hideHelperBanner: false
   }
 
   Connections {
@@ -121,7 +122,7 @@ Panel {
     statusKey = key
     output = String(details || "").trim().slice(0, key === "fanInfo" ? 1400 : 360)
     failed = error
-    if ((key === "done" || key === "igpuRelogin" || key === "upToDate") && !error) {
+    if ((key === "done" || key === "igpuRelogin" || key === "upToDate" || key === "copied") && !error) {
       statusClearTimer.interval = key === "igpuRelogin" ? 9000 : 3500
       statusClearTimer.restart()
     } else {
@@ -220,7 +221,7 @@ Panel {
     id: statusClearTimer
     interval: 3500
     onTriggered: {
-      if ((root.statusKey === "done" || root.statusKey === "igpuRelogin" || root.statusKey === "upToDate") && !root.failed) {
+      if ((root.statusKey === "done" || root.statusKey === "igpuRelogin" || root.statusKey === "upToDate" || root.statusKey === "copied") && !root.failed) {
         root.statusKey = ""
         root.output = ""
       }
@@ -298,8 +299,19 @@ Panel {
     }
   }
 
+  readonly property string helperUpdateCmd: root.hardwareState.source_dir
+    ? ("cd \"" + root.hardwareState.source_dir + "\" && ./install.sh system")
+    : "./install.sh system"
+
   Process { id: shareMode }
   Process { id: refreshModeProc }
+  Process {
+    id: copyCmdProc
+    command: ["/usr/bin/wl-copy", root.helperUpdateCmd]
+    onExited: function(code) {
+      if (code === 0) root.show("copied", false, root.helperUpdateCmd)
+    }
+  }
 
   Process {
     id: actions
@@ -515,6 +527,36 @@ Panel {
               Row {
                 spacing: Style.spacing.xs
                 PanelActionButton {
+                  id: helperHeaderBtn
+                  visible: preferences.hideHelperBanner && (
+                    root.hardwareState.privileged_helper === false
+                    || root.hardwareState.polkit_configured === false
+                    || root.hardwareState.helper_outdated === true
+                  )
+                  iconText: "󰒃"
+                  tooltipText: root.t("helperUpdateTitle")
+                  focusable: true
+                  bordered: true
+                  enabled: !copyCmdProc.running && !actions.running
+                  onClicked: {
+                    if (root.hardwareState.privileged_helper === false || root.hardwareState.helper_outdated === true) {
+                      copyCmdProc.running = true
+                    } else {
+                      root.call(["polkit-install"], true)
+                    }
+                  }
+                  HoverHandler {
+                    onHoveredChanged: {
+                      if (hovered) root.setHint(
+                        root.t("helperUpdateTitle"),
+                        root.t("helperUpdateRequired") + "\n\n" + root.t("hintHelperHeaderBtn"),
+                        helperHeaderBtn
+                      )
+                      else root.clearHint(helperHeaderBtn)
+                    }
+                  }
+                }
+                PanelActionButton {
                   id: checkUpdateBtn
                   iconText: "󰚰"
                   tooltipText: root.t("checkUpdates")
@@ -589,9 +631,11 @@ Panel {
 
             SectionCard {
               width: parent.width
-              visible: root.hardwareState.privileged_helper === false
+              visible: !preferences.hideHelperBanner && (
+                root.hardwareState.privileged_helper === false
                 || root.hardwareState.polkit_configured === false
                 || root.hardwareState.helper_outdated === true
+              )
               icon: "󰒃"
               title: root.hardwareState.helper_outdated === true || root.hardwareState.privileged_helper === false
                 ? root.t("helperUpdateTitle")
@@ -599,6 +643,17 @@ Panel {
               hint: root.t("hintPolkit")
 
               headerRight: [
+                Button {
+                  visible: root.hardwareState.privileged_helper === false || root.hardwareState.helper_outdated === true
+                  text: root.t("copyCmdBtn")
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  selected: true
+                  focusable: true
+                  enabled: !copyCmdProc.running
+                  onClicked: copyCmdProc.running = true
+                },
                 Button {
                   visible: root.hardwareState.privileged_helper === true
                     && root.hardwareState.helper_outdated !== true
@@ -611,6 +666,21 @@ Panel {
                   focusable: true
                   enabled: !actions.running
                   onClicked: root.call(["polkit-install"], true)
+                },
+                Button {
+                  id: hideBannerBtn
+                  text: root.t("dontShowAgain")
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  focusable: true
+                  onClicked: preferences.hideHelperBanner = true
+                  HoverHandler {
+                    onHoveredChanged: {
+                      if (hovered) root.setHint(root.t("dontShowAgain"), root.t("hintDontShowHelper"), hideBannerBtn)
+                      else root.clearHint(hideBannerBtn)
+                    }
+                  }
                 }
               ]
 
