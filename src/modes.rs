@@ -16,6 +16,8 @@ const STATE: &str = "/var/lib/asus-power-omarchy/modes.json";
 const BALANCED: u8 = 0;
 const TURBO: u8 = 1;
 const SILENT: u8 = 2;
+const EXTRA_SILENT: u8 = 3;
+const FIRST_CUSTOM: u8 = 4;
 const EXTRA_SILENT_NAME: &str = "Extra Silent";
 const MAX_MODES: u8 = 20;
 const DEFAULT_TEMP: u8 = 96;
@@ -65,7 +67,7 @@ fn mode_name(value: &str) -> Result<&str> {
 }
 
 fn require_custom(id: u8) -> Result<()> {
-    if id < 3 {
+    if id < FIRST_CUSTOM {
         return Err("Built-in modes are read-only. Add a named copy to customize one.".into());
     }
     Ok(())
@@ -200,7 +202,6 @@ pub(crate) struct Modes {
     pub(crate) mode: u8,
     pub(crate) mode_ac: u8,
     pub(crate) mode_battery: u8,
-    pub(crate) extra_silent_seeded: bool,
     pub(crate) modes: BTreeMap<u8, Mode>,
 }
 
@@ -239,8 +240,8 @@ impl Default for Modes {
             mode: BALANCED,
             mode_ac: TURBO,
             mode_battery: SILENT,
-            extra_silent_seeded: false,
             modes: [
+                (EXTRA_SILENT, extra_silent_mode()),
                 (SILENT, Mode::new(SILENT, "Silent")),
                 (BALANCED, Mode::new(BALANCED, "Balanced")),
                 (TURBO, Mode::new(TURBO, "Turbo")),
@@ -271,13 +272,13 @@ impl Modes {
     }
 
     fn free_slot(&self) -> Option<u8> {
-        (3..MAX_MODES).find(|id| !self.modes.contains_key(id))
+        (FIRST_CUSTOM..MAX_MODES).find(|id| !self.modes.contains_key(id))
     }
 
     fn add(&mut self, source: u8, name: &str) -> Result<u8> {
         let template = self.get(source)?.clone();
         let name = self.unique_name(name, None)?;
-        let id = self.free_slot().ok_or("At most 17 custom modes.")?;
+        let id = self.free_slot().ok_or("At most 16 custom modes.")?;
         self.modes.insert(id, Mode { name, ..template });
         Ok(id)
     }
@@ -287,11 +288,11 @@ impl Modes {
             let Some(mut old) = self.modes.insert(id, preset.clone()) else {
                 continue;
             };
-            if old == preset {
+            if old == preset || (id == EXTRA_SILENT && old.name.eq_ignore_ascii_case(EXTRA_SILENT_NAME)) {
                 continue;
             }
             // Older versions let users edit built-ins, including when every custom slot was full.
-            let slot = (3..=u8::MAX)
+            let slot = (FIRST_CUSTOM..=u8::MAX)
                 .find(|slot| !self.modes.contains_key(slot))
                 .ok_or("No room to preserve the previous built-in settings.")?;
             old.name = (0..=self.modes.len())
@@ -324,35 +325,10 @@ impl Modes {
         Ok(())
     }
 
-    fn seed_extra_silent(&mut self) {
-        if self.extra_silent_seeded {
-            return;
-        }
-        self.extra_silent_seeded = true;
-        let exists = self
-            .modes
-            .values()
-            .any(|mode| mode.name.eq_ignore_ascii_case(EXTRA_SILENT_NAME));
-        if !exists && let Some(slot) = self.free_slot() {
-            self.modes.insert(slot, extra_silent_mode());
-        }
-    }
-
     fn ordered(&self) -> Vec<u8> {
-        let extra = self
-            .modes
-            .iter()
-            .find(|(id, mode)| **id >= 3 && mode.name.eq_ignore_ascii_case(EXTRA_SILENT_NAME))
-            .map(|(id, _)| *id);
-        extra
+        [EXTRA_SILENT, SILENT, BALANCED, TURBO]
             .into_iter()
-            .chain([SILENT, BALANCED, TURBO])
-            .chain(
-                self.modes
-                    .keys()
-                    .copied()
-                    .filter(|id| *id >= 3 && Some(*id) != extra),
-            )
+            .chain(self.modes.keys().copied().filter(|id| *id >= FIRST_CUSTOM))
             .collect()
     }
 
@@ -419,7 +395,6 @@ fn mode_for_profile(profile: &str) -> Option<u8> {
 
 fn initial() -> Modes {
     let mut db = Modes::default();
-    db.seed_extra_silent();
     let base = current_base();
     db.mode = base;
     let on_ac = laptop::ac().unwrap_or(true);
@@ -439,7 +414,6 @@ pub(crate) fn load() -> Result<Option<Modes>> {
         Ok(data) => {
             let mut db: Modes = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
             db.restore_presets()?;
-            db.seed_extra_silent();
             Ok(Some(db))
         }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -479,7 +453,7 @@ fn edit<T>(update: impl FnOnce(&mut Modes) -> Result<T>) -> Result<T> {
 fn summary(db: &Modes) -> serde_json::Value {
     let modes = db.ordered().into_iter().filter_map(|id| {
         let mode = db.modes.get(&id)?;
-        Some(serde_json::json!({ "id": id, "name": mode.name, "icon": mode.icon, "base": mode.base, "builtin": id < 3, "display_refresh": mode.display_refresh }))
+        Some(serde_json::json!({ "id": id, "name": mode.name, "icon": mode.icon, "base": mode.base, "builtin": id < FIRST_CUSTOM, "display_refresh": mode.display_refresh }))
     }).collect::<Vec<_>>();
     serde_json::json!({ "mode": db.mode, "modes": modes, "mode_ac": db.mode_ac,
         "mode_battery": db.mode_battery })
@@ -815,7 +789,7 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
                 if let [_, _, _, ac, battery] = args {
                     let ac = self::id(ac)?;
                     let battery = self::id(battery)?;
-                    if ac < 3 && battery < 3 {
+                    if ac < FIRST_CUSTOM && battery < FIRST_CUSTOM {
                         db.mode_ac = ac;
                         db.mode_battery = battery;
                     }
@@ -1031,11 +1005,12 @@ mod tests {
     #[test]
     fn built_ins_are_read_only_and_named_copies_require_a_unique_name() {
         let mut db = Modes::default();
-        for id in 0..3 {
+        for id in 0..FIRST_CUSTOM {
             assert!(require_custom(id).is_err());
         }
         assert!(db.add(SILENT, "   ").is_err());
         assert!(db.add(SILENT, "sILent").is_err());
+        assert!(db.add(EXTRA_SILENT, "extra silent").is_err());
         let custom = db.add(SILENT, " Battery cool ").unwrap();
         assert_eq!(db.get(custom).unwrap().name, "Battery cool");
         assert!(db.add(TURBO, "battery cool").is_err());
@@ -1058,23 +1033,23 @@ mod tests {
     fn clone_and_delete_preserve_source_assignments_with_asus_power_fallback() {
         let mut db = Modes::default();
         let id = db.add(TURBO, "Quiet games").unwrap();
-        assert_eq!(id, 3);
+        assert_eq!(id, FIRST_CUSTOM);
         assert_eq!(db.get(id).unwrap().base, TURBO);
-        assert_eq!(db.ordered(), [SILENT, BALANCED, TURBO, 3]);
+        assert_eq!(db.ordered(), [EXTRA_SILENT, SILENT, BALANCED, TURBO, FIRST_CUSTOM]);
         db.select(id, false).unwrap();
         db.remove(id).unwrap();
         assert_eq!(db.source(false), BALANCED);
         assert_eq!(db.mode, BALANCED);
         assert!(db.remove(BALANCED).is_err());
+        assert!(db.remove(EXTRA_SILENT).is_err());
     }
 
     #[test]
-    fn extra_silent_preset_seeds_once_and_targets_minimum_power() {
-        let mut db = Modes::default();
-        db.seed_extra_silent();
-        let id = db.ordered()[0];
-        assert_eq!(id, 3);
-        let mode = db.get(id).unwrap();
+    fn extra_silent_is_builtin_read_only_and_targets_minimum_power() {
+        let db = Modes::default();
+        assert_eq!(db.ordered()[0], EXTRA_SILENT);
+        assert!(require_custom(EXTRA_SILENT).is_err());
+        let mode = db.get(EXTRA_SILENT).unwrap();
         assert_eq!(mode.name, EXTRA_SILENT_NAME);
         assert_eq!(mode.base, SILENT);
         assert_eq!(mode.icon.as_deref(), Some("󰖔"));
@@ -1085,9 +1060,6 @@ mod tests {
         assert_eq!(mode.display_refresh.as_deref(), Some("low"));
         assert_eq!(mode.display_overdrive, Some(false));
         assert!(!mode.fans_apply);
-        db.remove(id).unwrap();
-        db.seed_extra_silent();
-        assert_eq!(db.ordered(), [SILENT, BALANCED, TURBO]);
     }
 
     #[test]
