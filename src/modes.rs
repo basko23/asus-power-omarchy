@@ -729,6 +729,7 @@ struct Baseline {
     cpu_max_freq_mhz: Option<u32>,
     pcie_aspm: Option<String>,
     overdrive: Option<u32>,
+    charge_limit: Option<u32>,
     user_home: Option<String>,
     installed_deps: Vec<String>,
 }
@@ -799,6 +800,7 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
         cpu_max_freq_mhz: crate::frequency_limits(&crate::policies()).map(|l| l.current / 1000),
         pcie_aspm: current_aspm(),
         overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_od/current_value")),
+        charge_limit: laptop::charge_limit(),
         user_home: detect_user_home(),
         installed_deps: Vec::new(),
     };
@@ -876,9 +878,17 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
         let _ = fs::write(aspm_path, format!("{aspm}\n"));
     }
 
-    // 5. Restore Panel Overdrive if captured
+    // 5. Restore Panel Overdrive and battery charge limit if captured
     if let Some(od) = baseline.overdrive {
         let _ = crate::laptop::run(&["overdrive", if od != 0 { "1" } else { "0" }]);
+    }
+    if let Some(limit) = baseline.charge_limit {
+        for bat in laptop::power_supply("Battery") {
+            let threshold = bat.join("charge_control_end_threshold");
+            if threshold.exists() {
+                let _ = write_value(&threshold, limit);
+            }
+        }
     }
 
     // 6. Reset NVIDIA GPU clock lock if active

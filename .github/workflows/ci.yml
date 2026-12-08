@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Check shell scripts
+        run: bash -n install.sh quick-install.sh
+
+      - name: Check i18n parity & QML keys
+        run: |
+          python3 - <<'EOF'
+          import json, re, glob
+          en = json.load(open("i18n/en.json"))
+          ru = json.load(open("i18n/ru.json"))
+          assert set(en) == set(ru), f"i18n mismatch: {set(en) ^ set(ru)}"
+          used = {m for p in glob.glob("*.qml") for m in re.findall(r'\bt\(\s*"([^"]+)"\s*\)', open(p).read())}
+          missing = used - set(en)
+          assert not missing, f"Missing i18n keys: {missing}"
+          print(f"i18n OK: {len(en)} keys, {len(used)} used in QML")
+          EOF
