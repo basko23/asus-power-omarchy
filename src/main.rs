@@ -393,8 +393,18 @@ fn status() -> Status {
         privileged_helper: Path::new("/usr/local/bin/asus-power-omarchy").is_file(),
         helper_outdated: {
             let root_path = Path::new("/usr/local/bin/asus-power-omarchy");
-            match (env::current_exe().ok().and_then(|p| fs::read(p).ok()), fs::read(root_path).ok()) {
-                (Some(local), Some(root)) => local != root,
+            match (
+                env::current_exe().ok().and_then(|p| fs::metadata(p).ok()),
+                fs::metadata(root_path).ok(),
+            ) {
+                (Some(local), Some(root)) => {
+                    local.len() != root.len()
+                        || local
+                            .modified()
+                            .ok()
+                            .zip(root.modified().ok())
+                            .is_some_and(|(lm, rm)| lm > rm)
+                }
                 _ => false,
             }
         },

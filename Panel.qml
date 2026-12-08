@@ -116,6 +116,9 @@ Panel {
       statusClearTimer.stop()
     }
   }
+  function refreshTelemetry() {
+    if (!statusRead.running) statusRead.running = true
+  }
   function refresh() {
     if (!statusRead.running) statusRead.running = true
     if (!catalogRead.running) catalogRead.running = true
@@ -210,8 +213,8 @@ Panel {
   Timer {
     running: root.opened && !actions.running
     repeat: true
-    interval: 2500
-    onTriggered: root.refresh()
+    interval: 3000
+    onTriggered: root.refreshTelemetry()
   }
 
   Process {

@@ -114,7 +114,55 @@ fn service_active(name: &str) -> bool {
     command("/usr/bin/systemctl", &["is-active", "--quiet", name]).is_ok()
 }
 
+fn services_active(names: &[&str]) -> Vec<bool> {
+    let output = Command::new("/usr/bin/systemctl")
+        .arg("is-active")
+        .args(names)
+        .env("LC_ALL", "C")
+        .output();
+    let Ok(out) = output else {
+        return vec![false; names.len()];
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    (0..names.len())
+        .map(|i| lines.get(i).is_some_and(|s| s.trim() == "active"))
+        .collect()
+}
+
 fn aura_capabilities() -> (Vec<&'static str>, Vec<u64>) {
+    let cache_path = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .map(|d| d.join("asus-power-aura-caps.json"));
+    if let Some(ref path) = cache_path
+        && let Ok(raw) = fs::read_to_string(path)
+        && let Ok(val) = serde_json::from_str::<Value>(&raw)
+        && let (Some(modes), Some(zones)) = (val["modes"].as_array(), val["zones"].as_array())
+    {
+        let parsed_modes: Vec<&'static str> = modes
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(|m| match m {
+                "static" => Some("static"),
+                "breathe" => Some("breathe"),
+                "rainbow-cycle" => Some("rainbow-cycle"),
+                "rainbow-wave" => Some("rainbow-wave"),
+                "stars" => Some("stars"),
+                "rain" => Some("rain"),
+                "highlight" => Some("highlight"),
+                "laser" => Some("laser"),
+                "ripple" => Some("ripple"),
+                "pulse" => Some("pulse"),
+                "comet" => Some("comet"),
+                "flash" => Some("flash"),
+                _ => None,
+            })
+            .collect();
+        let parsed_zones: Vec<u64> = zones.iter().filter_map(Value::as_u64).collect();
+        if !parsed_modes.is_empty() {
+            return (parsed_modes, parsed_zones);
+        }
+    }
     let objects =
         command("/usr/bin/busctl", &["--list", "tree", "xyz.ljones.Asusd"]).unwrap_or_default();
     let Some(path) = objects
@@ -145,7 +193,7 @@ fn aura_capabilities() -> (Vec<&'static str>, Vec<u64>) {
             .filter_map(Value::as_u64)
             .collect::<Vec<_>>()
     };
-    let modes = get("SupportedBasicModes")
+    let modes: Vec<&'static str> = get("SupportedBasicModes")
         .into_iter()
         .filter_map(|mode| match mode {
             0 => Some("static"),
@@ -167,6 +215,14 @@ fn aura_capabilities() -> (Vec<&'static str>, Vec<u64>) {
         .into_iter()
         .filter(|zone| (1..=4).contains(zone))
         .collect();
+    if !modes.is_empty()
+        && let Some(ref path) = cache_path
+    {
+        let _ = fs::write(
+            path,
+            serde_json::json!({ "modes": modes, "zones": zones }).to_string(),
+        );
+    }
     (modes, zones)
 }
 
@@ -192,9 +248,10 @@ fn fan_rpms() -> std::collections::BTreeMap<String, u32> {
 }
 
 pub(crate) fn status() -> Laptop {
-    let asusctl = Path::new(ASUSCTL).is_file() && service_active("asusd.service");
-    let cardwire = Path::new(CARDWIRE).is_file() && service_active("cardwired.service");
-    let supergfx = Path::new(SUPERGFXCTL).is_file() && service_active("supergfxd.service");
+    let active_flags = services_active(&["asusd.service", "cardwired.service", "supergfxd.service"]);
+    let asusctl = Path::new(ASUSCTL).is_file() && active_flags[0];
+    let cardwire = Path::new(CARDWIRE).is_file() && active_flags[1];
+    let supergfx = Path::new(SUPERGFXCTL).is_file() && active_flags[2];
     let fans = fs::read_dir("/sys/class/hwmon")
         .into_iter()
         .flatten()

@@ -170,7 +170,7 @@ fn nested_mode(value: &serde_json::Value, index: u64, name: &str) -> bool {
             .is_some_and(|values| values.iter().any(|nested| nested_mode(nested, index, name)))
 }
 
-fn cardwire_supports(index: u64, name: &str) -> bool {
+fn cardwire_modes_json() -> Option<serde_json::Value> {
     command(
         "/usr/bin/busctl",
         &[
@@ -184,7 +184,10 @@ fn cardwire_supports(index: u64, name: &str) -> bool {
     )
     .ok()
     .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-    .is_some_and(|response| nested_mode(&response["data"], index, name))
+}
+
+fn cardwire_supports(index: u64, name: &str) -> bool {
+    cardwire_modes_json().is_some_and(|response| nested_mode(&response["data"], index, name))
 }
 
 pub(crate) fn ensure_eco_display_free() -> Result<()> {
@@ -283,12 +286,18 @@ pub(crate) fn status() -> serde_json::Value {
     let has_mux = firmware("gpu_mux_mode").is_some();
     let has_firmware_eco =
         firmware("dgpu_disable").is_some() && (visible() || firmware("dgpu_disable") == Some(1));
+    let cardwire_modes = (engine == Engine::Cardwire).then(cardwire_modes_json).flatten();
     let eco = match engine {
-        Engine::Cardwire => cardwire_supports(0, "integrated"),
+        Engine::Cardwire => cardwire_modes
+            .as_ref()
+            .is_some_and(|response| nested_mode(&response["data"], 0, "integrated")),
         Engine::Supergfx => true,
         Engine::Firmware => has_firmware_eco,
     };
-    let smart = engine == Engine::Cardwire && cardwire_supports(3, "smart");
+    let smart = engine == Engine::Cardwire
+        && cardwire_modes
+            .as_ref()
+            .is_some_and(|response| nested_mode(&response["data"], 3, "smart"));
     let display = ensure_eco_display_free().is_err();
     let excuses = [
         (
