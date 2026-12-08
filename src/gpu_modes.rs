@@ -208,6 +208,74 @@ pub(crate) fn ensure_eco_display_free() -> Result<()> {
     Ok(())
 }
 
+fn cardwire_smart_apps() -> Vec<serde_json::Value> {
+    if !active("cardwired.service") {
+        return Vec::new();
+    }
+    let Ok(output) = command(
+        "/usr/bin/busctl",
+        &[
+            "--json=short",
+            "call",
+            "org.opengamingcollective.cardwire",
+            "/org/opengamingcollective/cardwire",
+            "org.opengamingcollective.cardwire.SmartPolicy",
+            "GetAppPolicies",
+        ],
+    ) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&output) else {
+        return Vec::new();
+    };
+    let Some(map) = parsed["data"].as_array().and_then(|a| a.first()).and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut apps: Vec<serde_json::Value> = map
+        .iter()
+        .filter_map(|(id, val)| {
+            let arr = val.as_array()?;
+            let name = arr.first()?.as_str().unwrap_or(id);
+            let policy = arr.get(3)?.as_u64().unwrap_or(0);
+            Some(serde_json::json!({
+                "id": id,
+                "name": name,
+                "allowed": policy == 1
+            }))
+        })
+        .collect();
+    apps.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_lowercase()
+            .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase())
+    });
+    apps
+}
+
+fn set_smart_app(app_id: &str, allow: bool) -> Result<()> {
+    let trimmed = app_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 80 || trimmed.chars().any(char::is_control) {
+        return Err("Enter a valid application ID.".into());
+    }
+    command(
+        "/usr/bin/busctl",
+        &[
+            "call",
+            "org.opengamingcollective.cardwire",
+            "/org/opengamingcollective/cardwire",
+            "org.opengamingcollective.cardwire.SmartPolicy",
+            "SetAppPolicy",
+            "si",
+            trimmed,
+            if allow { "1" } else { "0" },
+        ],
+    )?;
+    let _ = command(CARDWIRE, &["config", "save"]);
+    Ok(())
+}
+
 pub(crate) fn status() -> serde_json::Value {
     let config = load().unwrap_or_default();
     let engine = controller(config);
@@ -283,6 +351,7 @@ pub(crate) fn status() -> serde_json::Value {
     serde_json::json!({"engine":engine, "target":config.target, "mode":configured_mode(engine),
         "modes":modes,"choices":choices,"runtime":runtime(),"cardwire_installed":installed,
         "supergfx_installed":Path::new("/usr/bin/supergfxctl").exists(),
+        "smart_apps": if engine == Engine::Cardwire { cardwire_smart_apps() } else { Vec::new() },
         "firmware":firmware("dgpu_disable").is_some(),"pending_reboot":pending.unwrap_or(0) != 0})
 }
 
@@ -688,6 +757,9 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
         ["gpu-engine", "firmware"] => select_engine(Engine::Firmware),
         ["gpu-engine", "cardwire"] => select_engine(Engine::Cardwire),
         ["gpu-engine", "supergfx"] => select_engine(Engine::Supergfx),
+        ["smart-app", app_id, action @ ("allow" | "block")] => {
+            set_smart_app(app_id, *action == "allow")
+        }
         _ => return None,
     })
 }

@@ -99,8 +99,12 @@ Panel {
     statusKey = key
     output = String(details || "").trim().slice(0, key === "fanInfo" ? 1400 : 360)
     failed = error
-    if (key === "done" && !error) statusClearTimer.restart()
-    else statusClearTimer.stop()
+    if ((key === "done" || key === "igpuRelogin") && !error) {
+      statusClearTimer.interval = key === "igpuRelogin" ? 9000 : 3500
+      statusClearTimer.restart()
+    } else {
+      statusClearTimer.stop()
+    }
   }
   function refresh() {
     if (!statusRead.running) statusRead.running = true
@@ -184,7 +188,7 @@ Panel {
     id: statusClearTimer
     interval: 3500
     onTriggered: {
-      if (root.statusKey === "done" && !root.failed) {
+      if ((root.statusKey === "done" || root.statusKey === "igpuRelogin") && !root.failed) {
         root.statusKey = ""
         root.output = ""
       }
@@ -286,6 +290,9 @@ Panel {
           } catch (_) { root.show("statusError", true, "") }
         } else if (root.operation === "fan-info") {
           root.show("fanInfo", false, result.text)
+        } else if (root.operation === "igpu-only") {
+          root.show("igpuRelogin", false, "")
+          root.refresh()
         } else {
           root.show("done", false, ["gpu-select", "gpu-mode", "gpu-engine"].includes(root.operation) ? result.text : "")
           if (root.operation === "mode-remove") root.editId = 0
@@ -823,6 +830,97 @@ Panel {
                     foreground: Commons.Color.popups.text
                     trackHeight: 16
                     onToggled: root.call(["igpu-only", root.hw.igpu_only === true ? "off" : "on"], false)
+                  }
+                }
+
+                Column {
+                  visible: root.hardwareState.gpu_state?.engine === "cardwire" && root.activeGpuMode === "smart"
+                  width: parent.width
+                  spacing: Style.spacing.xs
+
+                  PanelSeparator { width: parent.width }
+
+                  RowLayout {
+                    width: parent.width
+                    spacing: Style.spacing.xs
+
+                    Text {
+                      text: root.t("smartAppsTitle")
+                      textFormat: Text.PlainText
+                      color: Commons.Color.popups.text
+                      opacity: 0.85
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+                    InfoHint {
+                      title: root.t("smartAppsTitle")
+                      hint: root.t("hintSmartApps")
+                    }
+                    Item { Layout.fillWidth: true; height: 1 }
+                  }
+
+                  Repeater {
+                    model: root.hardwareState.gpu_state?.smart_apps ?? []
+                    delegate: RowLayout {
+                      required property var modelData
+                      width: parent.width
+                      spacing: Style.spacing.xs
+
+                      Text {
+                        Layout.fillWidth: true
+                        text: modelData.name
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Commons.Color.popups.text
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                      Text {
+                        text: modelData.allowed ? "RTX" : "iGPU"
+                        textFormat: Text.PlainText
+                        color: modelData.allowed ? Commons.Color.accent : Commons.Color.muted
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                      }
+                      ToggleSwitch {
+                        checked: modelData.allowed === true
+                        enabled: !actions.running
+                        foreground: Commons.Color.popups.text
+                        trackHeight: 16
+                        onToggled: root.call(["smart-app", modelData.id, modelData.allowed ? "block" : "allow"], false)
+                      }
+                    }
+                  }
+
+                  RowLayout {
+                    width: parent.width
+                    spacing: Style.spacing.xs
+
+                    TextField {
+                      id: smartAppInput
+                      Layout.fillWidth: true
+                      placeholderText: root.t("smartAppPlaceholder")
+                      maximumLength: 80
+                      enabled: !actions.running
+                      onAccepted: if (text.trim() !== "") {
+                        root.call(["smart-app", text.trim(), "allow"], false)
+                        clear()
+                      }
+                    }
+                    Button {
+                      text: root.t("addSmartApp")
+                      implicitHeight: Style.space(28)
+                      fontSize: Style.font.bodySmall
+                      bordered: true
+                      focusable: true
+                      enabled: !actions.running && smartAppInput.text.trim() !== ""
+                      onClicked: {
+                        root.call(["smart-app", smartAppInput.text.trim(), "allow"], false)
+                        smartAppInput.clear()
+                      }
+                    }
                   }
                 }
               }
