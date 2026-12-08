@@ -634,17 +634,15 @@ fn check_update() -> Result<serde_json::Value> {
 }
 
 fn update_plugin() -> Result<()> {
-    let home = env::var("HOME").map_err(|_| "HOME is not set.")?;
-    let script = PathBuf::from(&home).join(".local/share/asus-power-omarchy/quick-install.sh");
-    let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
-    if Path::new(launcher).is_file() && script.is_file() {
-        Command::new(launcher)
-            .arg(script.to_string_lossy().as_ref())
+    let url = "https://github.com/basko23/asus-power-omarchy/releases/latest";
+    if Path::new("/usr/bin/xdg-open").is_file() {
+        Command::new("/usr/bin/xdg-open")
+            .arg(url)
             .spawn()
             .map_err(|e| e.to_string())?;
         Ok(())
     } else {
-        Err("Open https://github.com/basko23/asus-power-omarchy/releases/latest to download the latest release.".into())
+        Err(format!("Open {url} to view the latest release."))
     }
 }
 
@@ -742,7 +740,11 @@ fn run(args: &[&str]) -> Result<()> {
                 Err(format!("Run `{helper} -S cardwire` in a terminal to install Cardwire."))
             }
         }
-        ["system-uninstall", user_home] => full_system_uninstall(user_home, true),
+        ["system-uninstall"] => {
+            let home = modes::detect_user_home()
+                .ok_or("Cannot determine caller home directory from PKEXEC_UID or SUDO_USER.")?;
+            full_system_uninstall(&home, true)
+        }
         ["polkit-install"] => {
             if let Some(parent) = Path::new(POLKIT_ACTION).parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;

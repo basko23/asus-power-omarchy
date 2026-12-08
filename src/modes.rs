@@ -734,7 +734,7 @@ struct Baseline {
     installed_deps: Vec<String>,
 }
 
-fn detect_user_home() -> Option<String> {
+pub(crate) fn detect_user_home() -> Option<String> {
     let target_uid = std::env::var("PKEXEC_UID").ok();
     let target_user = std::env::var("SUDO_USER").ok();
     if let Ok(passwd) = fs::read_to_string("/etc/passwd") {

@@ -9,15 +9,19 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ---
 
-## Quick Install / Update (One Command)
+## Install (Build From Source)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/quick-install.sh | bash
+git clone https://github.com/basko23/asus-power-omarchy.git
+cd asus-power-omarchy
+./install.sh user
+./install.sh system
+omarchy-restart-shell
 ```
 
-> Downloads the latest verified release tag + prebuilt `linux-x86_64` binary (falling back to building with Rust if needed), installs the Omarchy plugin (`io.github.basko23.asus-power`), registers the systemd daemon + Polkit rule for passwordless clicks, and restarts `omarchy-shell`. Re-run the same command anytime to update to the latest release.
+> Requires Rust (`cargo`). `./install.sh user` builds the release binary locally and installs the Omarchy plugin (`io.github.basko23.asus-power`); `./install.sh system` installs the root helper, systemd daemon, and scoped Polkit rule.
 >
-> Missing optional ASUS packages (`asusctl`, `Cardwire`, `supergfxctl`) are detected automatically and can be installed with one click right from the plugin.
+> Missing optional ASUS packages (`asusctl`, `Cardwire`, `supergfxctl`) are detected automatically and can be installed from the plugin (always with an explicit admin authentication prompt).
 
 ---
 
@@ -80,19 +84,19 @@ Designed for any Linux ASUS laptop exposing standard kernel interfaces (`asus-nb
 ## Security & Safety
 
 - **Zero Shell Execution:** the Rust backend never invokes `/bin/sh` or `bash`; every external helper uses an explicit absolute path (`/usr/bin/...`).
-- **Scoped Polkit Rule:** passwordless execution is restricted strictly to `io.github.basko23.asus-power.control` for active local users in the `wheel` group.
+- **Scoped Polkit Rule:** passwordless execution for active local `wheel` users is restricted strictly to routine hardware/mode subcommands on `/usr/local/bin/asus-power-omarchy`. Administrative operations (`system-install`, `system-uninstall`, `install-dep`, `polkit-install`, `polkit-remove`) always require an interactive administrator password prompt, and `system-uninstall` derives the user's home directory strictly from `PKEXEC_UID` / `SUDO_USER` (never from caller arguments).
 - **Strict Input Validation:** all JSON payloads use `#[serde(deny_unknown_fields)]`, bounded sizes, allowlisted package names (`asusctl`, `supergfxctl`, `cardwire`), and firmware-enforced min/max wattage and temperature ranges.
 - **Thermal & Fan Safety:** fan curves are clamped to safe monotonic ramps reaching 100% duty at critical temperatures; SMU thermal limits are clamped to 75–95 °C.
 
 ---
 
-## Manual Install & Uninstall
+## Update & Uninstall
 
-### Manual Install
+### Update
 
 ```bash
-git clone https://github.com/basko23/asus-power-omarchy.git
 cd asus-power-omarchy
+git pull --ff-only
 ./install.sh user
 ./install.sh system
 omarchy-restart-shell
@@ -103,7 +107,8 @@ omarchy-restart-shell
 Remove the plugin either through **Omarchy Plugin Settings** (`omarchy plugin remove io.github.basko23.asus-power`) or directly via:
 
 ```bash
-~/.local/share/asus-power-omarchy/install.sh uninstall
+cd asus-power-omarchy
+./install.sh uninstall
 ```
 
 > In both cases, ASUS Power restores the exact hardware state captured before installation (`/var/lib/asus-power-omarchy/baseline.json`: power/platform profile, CPU governor, Boost, EPP, frequency ceiling, PCIe ASPM, Overdrive, and automatic firmware fan control), removes any optional packages (`asusctl`, `cardwire`, `supergfxctl`) that were installed by the plugin itself (leaving pre-existing packages untouched), and cleans up the systemd daemon, Polkit rules, `/var/lib/asus-power-omarchy`, `AQ_DRM_DEVICES`, and `~/.local/share/asus-power-omarchy`. When removed via Omarchy settings, the background daemon detects the removal within 15 seconds, performs the full restore & cleanup, and exits cleanly.
