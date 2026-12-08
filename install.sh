@@ -23,6 +23,7 @@ case "${1:-user}" in
     sudo install -Dm644 asus-power-omarchy.service /etc/systemd/system/asus-power-omarchy.service
     sudo install -Dm644 polkit/io.github.basko23.asus-power.policy /usr/share/polkit-1/actions/io.github.basko23.asus-power.policy
     sudo install -Dm644 polkit/50-asus-power-omarchy.rules /etc/polkit-1/rules.d/50-asus-power-omarchy.rules
+    sudo /usr/local/bin/asus-power-omarchy snapshot-baseline || true
     sudo systemctl daemon-reload
     sudo systemctl enable --now asus-power-omarchy.service
     ;;
@@ -53,7 +54,8 @@ case "${1:-user}" in
     sudo rm -rf /var/lib/asus-power-omarchy
     sudo systemctl daemon-reload
     rm -rf "$plugin" "$local_bin" "$HOME/.config/uwsm/env.d/80-asus-power-igpu" \
-      "${XDG_RUNTIME_DIR:-/tmp}/asus-power-aura-caps.json"
+      "${XDG_RUNTIME_DIR:-/tmp}/asus-power-aura-caps.json" \
+      "$HOME/.local/share/asus-power-omarchy"
     if command -v omarchy-restart-shell >/dev/null 2>&1; then
       omarchy-restart-shell >/dev/null 2>&1 || true
     fi

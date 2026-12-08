@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const STATE: &str = "/var/lib/asus-power-omarchy/modes.json";
+const BASELINE: &str = "/var/lib/asus-power-omarchy/baseline.json";
 const BALANCED: u8 = 0;
 const TURBO: u8 = 1;
 const SILENT: u8 = 2;
@@ -717,29 +718,102 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Baseline {
+    platform_profile: Option<String>,
+    power_profile: Option<String>,
+    cpu_governor: Option<String>,
+    cpu_epp: Option<String>,
+    cpu_boost: Option<u32>,
+    cpu_max_freq_mhz: Option<u32>,
+    pcie_aspm: Option<String>,
+    overdrive: Option<u32>,
+}
+
+fn current_aspm() -> Option<String> {
+    let raw = fs::read_to_string("/sys/module/pcie_aspm/parameters/policy").ok()?;
+    raw.split_whitespace()
+        .find_map(|tok| tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+        .map(str::to_owned)
+}
+
+pub(crate) fn snapshot_baseline() -> Result<()> {
+    let path = Path::new(BASELINE);
+    if path.exists() {
+        return Ok(());
+    }
+    let power_profile = crate::command("/usr/bin/powerprofilesctl", &["get"])
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let policy0 = crate::policies().into_iter().next();
+    let baseline = Baseline {
+        platform_profile: read::<String>(laptop::PLATFORM),
+        power_profile,
+        cpu_governor: policy0
+            .as_ref()
+            .and_then(|p| read::<String>(p.join("scaling_governor"))),
+        cpu_epp: policy0
+            .as_ref()
+            .and_then(|p| read::<String>(p.join("energy_performance_preference"))),
+        cpu_boost: read::<u32>(crate::BOOST),
+        cpu_max_freq_mhz: crate::frequency_limits(&crate::policies()).map(|l| l.current / 1000),
+        pcie_aspm: current_aspm(),
+        overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_od/current_value")),
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(&baseline).map_err(|e| e.to_string())?;
+    integration::atomic(path, &bytes)
+}
+
 fn restore_defaults() -> Result<()> {
     let _guard = lock()?;
-    // 1. Restore balanced ASUS platform profile (firmware restores default EC power & fan profiles)
-    if crate::command("/usr/bin/powerprofilesctl", &["set", "balanced"]).is_err()
+    let baseline: Baseline = fs::read(BASELINE)
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+
+    // 1. Restore the exact platform / power profile active before installation (fallback: balanced)
+    let pp = baseline.power_profile.as_deref().unwrap_or("balanced");
+    if crate::command("/usr/bin/powerprofilesctl", &["set", pp]).is_err()
         && Path::new(laptop::PLATFORM).exists()
     {
-        let _ = fs::write(laptop::PLATFORM, "balanced\n");
+        let plat = baseline.platform_profile.as_deref().unwrap_or("balanced");
+        let _ = fs::write(laptop::PLATFORM, format!("{plat}\n"));
     }
+
     // 2. Hand all fans back to ASUS firmware automatic control (pwm_enable = 2)
     for fan in FANS {
         let _ = write_fan(fan, None);
     }
-    // 3. Re-enable CPU boost, default governor, balanced EPP, and full stock frequency ceiling
-    let _ = policy("default", true, "balance_performance");
-    if let Some(limit) = crate::frequency_limits(&crate::policies()) {
+
+    // 3. Restore CPU governor, boost, EPP, and frequency ceiling from pre-install baseline
+    let gov = baseline.cpu_governor.as_deref().unwrap_or("default");
+    let boost_on = baseline.cpu_boost.map(|v| v != 0).unwrap_or(true);
+    let epp_val = baseline.cpu_epp.as_deref().unwrap_or("balance_performance");
+    let _ = policy(gov, boost_on, epp_val);
+    if let Some(mhz) = baseline.cpu_max_freq_mhz {
+        let _ = crate::set_frequency(mhz);
+    } else if let Some(limit) = crate::frequency_limits(&crate::policies()) {
         let _ = crate::set_frequency(limit.max / 1000);
     }
-    // 4. Restore PCIe ASPM policy to BIOS default
+
+    // 4. Restore PCIe ASPM policy from baseline (fallback: default)
     let aspm_path = Path::new("/sys/module/pcie_aspm/parameters/policy");
     if aspm_path.exists() {
-        let _ = fs::write(aspm_path, "default\n");
+        let aspm = baseline.pcie_aspm.as_deref().unwrap_or("default");
+        let _ = fs::write(aspm_path, format!("{aspm}\n"));
     }
-    // 5. Reset NVIDIA GPU clock lock if active
+
+    // 5. Restore Panel Overdrive if captured
+    if let Some(od) = baseline.overdrive {
+        let _ = crate::laptop::run(&["overdrive", if od != 0 { "1" } else { "0" }]);
+    }
+
+    // 6. Reset NVIDIA GPU clock lock if active
     if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
         let _ = crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]);
     }
@@ -809,6 +883,7 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
         ["mode-get", value] => id(value)
             .and_then(|id| mode_detail(&load()?.unwrap_or_else(initial), id))
             .and_then(json),
+        ["snapshot-baseline"] => snapshot_baseline(),
         ["restore-defaults"] => restore_defaults(),
         ["fan-purge", value] => fan_purge(value),
         ["mode-factory", value] | ["mode-factory", value, "firmware"] => id(value).and_then(|id| {
