@@ -75,7 +75,7 @@ Panel {
   }
 
   readonly property var hw: hardwareState.laptop ?? ({})
-  readonly property string applyLabel: strings.t("apply")
+  readonly property string applyLabel: tr.t("apply")
   readonly property string activeModeName: {
     const modes = catalog.modes ?? []
     const found = modes.find(m => m.id === catalog.mode)
@@ -83,8 +83,8 @@ Panel {
   }
   readonly property string activeGpuMode: hardwareState.gpu_state?.target ?? hardwareState.gpu_state?.mode ?? ""
 
-  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
-  function t(key) { return strings.t(key) }
+  Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
+  function t(key) { return tr.t(key) }
   function plain(text) {
     return String(text ?? "").replace(/[<>&]/g, "")
   }
@@ -1001,7 +1001,7 @@ Panel {
               catalog: root.catalog
               detail: root.modeDetail
               hardware: root.hardwareState
-              strings: strings
+              strings: tr
               selectedMode: root.editId
               section: root.tab
               busy: actions.running

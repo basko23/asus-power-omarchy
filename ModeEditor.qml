@@ -31,7 +31,7 @@ Column {
 
   spacing: Style.spacing.lg
 
-  function t(key) { return strings.t(key) }
+  function t(key) { return strings ? strings.t(key) : key }
 
   function discard() {
     draft = null
