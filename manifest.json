@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.basko23.asus-power",
   "name": "ASUS Power",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "author": "basko23",
   "license": "GPL-3.0-only",
   "description": "Performance modes, fan curves, dust purge, hybrid GPU, and Aura RGB controls for ASUS laptops on Omarchy.",
