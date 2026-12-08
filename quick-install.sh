@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# One-command installer for ASUS Power (Omarchy Shell Plugin)
+# One-command installer & updater for ASUS Power (Omarchy Shell Plugin)
 set -euo pipefail
 
 REPO_SLUG="${ASUS_POWER_REPO_SLUG:-basko23/asus-power-omarchy}"
@@ -14,22 +14,37 @@ err() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 command -v git >/dev/null 2>&1 || err "git is required. Install it with: sudo pacman -S git"
 
+TARGET_REF="${ASUS_POWER_REF:-}"
+if [[ -z "$TARGET_REF" ]] && command -v curl >/dev/null 2>&1; then
+  resolved="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO_SLUG}/releases/latest" 2>/dev/null || true)"
+  if [[ "$resolved" == */releases/tag/* ]]; then
+    TARGET_REF="${resolved##*/releases/tag/}"
+  fi
+fi
+TARGET_REF="${TARGET_REF:-main}"
+
 if [[ -d "$INSTALL_DIR/.git" ]]; then
-  log "Updating existing checkout in $INSTALL_DIR..."
-  git -C "$INSTALL_DIR" pull --ff-only
+  log "Updating checkout in $INSTALL_DIR to ${TARGET_REF}..."
+  if [[ "$TARGET_REF" == v* ]]; then
+    git -C "$INSTALL_DIR" fetch --depth 1 origin "refs/tags/${TARGET_REF}:refs/tags/${TARGET_REF}"
+    git -C "$INSTALL_DIR" checkout -q --force "$TARGET_REF"
+  else
+    git -C "$INSTALL_DIR" fetch --depth 1 origin "$TARGET_REF"
+    git -C "$INSTALL_DIR" checkout -q --force FETCH_HEAD
+  fi
 else
-  log "Cloning ASUS Power into $INSTALL_DIR..."
+  log "Cloning ASUS Power (${TARGET_REF}) into $INSTALL_DIR..."
   mkdir -p "$(dirname "$INSTALL_DIR")"
-  git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+  git clone --depth 1 --branch "$TARGET_REF" "$REPO_URL" "$INSTALL_DIR"
 fi
 
 cd "$INSTALL_DIR"
 
 use_prebuilt=0
-if [[ "${ASUS_POWER_BUILD_FROM_SOURCE:-0}" != "1" && "$(uname -m)" == "x86_64" ]] && command -v curl >/dev/null 2>&1; then
-  log "Downloading prebuilt release binary (linux-x86_64)..."
+if [[ "${ASUS_POWER_BUILD_FROM_SOURCE:-0}" != "1" && "$TARGET_REF" == v* && "$(uname -m)" == "x86_64" ]] && command -v curl >/dev/null 2>&1; then
+  log "Downloading prebuilt release binary (${TARGET_REF}, linux-x86_64)..."
   tmp_dir="$(mktemp -d)"
-  release_base="https://github.com/${REPO_SLUG}/releases/latest/download"
+  release_base="https://github.com/${REPO_SLUG}/releases/download/${TARGET_REF}"
   if curl -fsSL "${release_base}/asus-power-omarchy-linux-x86_64" -o "$tmp_dir/asus-power-omarchy-linux-x86_64" \
     && curl -fsSL "${release_base}/SHA256SUMS" -o "$tmp_dir/SHA256SUMS" \
     && (cd "$tmp_dir" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
@@ -38,7 +53,7 @@ if [[ "${ASUS_POWER_BUILD_FROM_SOURCE:-0}" != "1" && "$(uname -m)" == "x86_64" ]
     use_prebuilt=1
     log "Verified prebuilt binary (SHA-256 OK)."
   else
-    log "Prebuilt binary unavailable; falling back to building from source..."
+    log "Prebuilt binary unavailable for ${TARGET_REF}; falling back to building from source..."
   fi
   rm -rf "$tmp_dir"
 fi
@@ -76,4 +91,4 @@ if command -v omarchy-restart-shell >/dev/null 2>&1; then
   omarchy-restart-shell >/dev/null 2>&1 || true
 fi
 
-log "ASUS Power installed! Click the gauge icon in your Omarchy bar to open it."
+log "ASUS Power (${TARGET_REF}) installed! Click the gauge icon in your Omarchy bar to open it."

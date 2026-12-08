@@ -9,13 +9,13 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ---
 
-## Quick Install (One Command)
+## Quick Install / Update (One Command)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/quick-install.sh | bash
 ```
 
-> The script installs Rust (if needed), builds the release binary, installs the Omarchy plugin (`io.github.basko23.asus-power`), registers the systemd daemon + Polkit rule for passwordless clicks, and restarts `omarchy-shell`.
+> Downloads the latest verified release tag + prebuilt `linux-x86_64` binary (falling back to building with Rust if needed), installs the Omarchy plugin (`io.github.basko23.asus-power`), registers the systemd daemon + Polkit rule for passwordless clicks, and restarts `omarchy-shell`. Re-run the same command anytime to update to the latest release.
 >
 > Missing optional ASUS packages (`asusctl`, `Cardwire`, `supergfxctl`) are detected automatically and can be installed with one click right from the plugin.
 
