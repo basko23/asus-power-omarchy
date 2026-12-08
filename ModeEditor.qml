@@ -469,4 +469,65 @@ Column {
       onClicked: root.stage("gpu_clock_max", null)
     }
   }
+
+  // ===================== MODE GPU & DISPLAY BINDING CARD =====================
+  SectionCard {
+    width: parent.width
+    visible: root.section === "power"
+    title: root.t("modeGpuDisplay")
+    hint: root.t("hintModeGpuDisplay")
+
+    RowLayout {
+      width: parent.width
+      spacing: Style.spacing.xs
+
+      Dropdown {
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        label: root.t("gpuMode")
+        enabled: root.editable
+        opacity: enabled ? 1 : 0.55
+        value: root.mode.gpu_mode ?? ""
+        options: [
+          { value: "", label: root.t("keepCurrent") },
+          { value: "eco", label: "Eco" },
+          { value: "standard", label: "Standard" },
+          { value: "optimized", label: "Optimized" },
+          { value: "smart", label: "Smart" }
+        ]
+        onChanged: choice => root.stage("gpu_mode", choice === "" ? null : choice)
+      }
+
+      Dropdown {
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        label: root.t("display")
+        enabled: root.editable
+        opacity: enabled ? 1 : 0.55
+        value: root.mode.display_refresh ?? ""
+        options: [
+          { value: "", label: root.t("keepCurrent") },
+          { value: "low", label: root.t("lowHz") },
+          { value: "high", label: root.t("highHz") },
+          { value: "auto", label: root.t("sourceHz") }
+        ]
+        onChanged: choice => root.stage("display_refresh", choice === "" ? null : choice)
+      }
+
+      Dropdown {
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        label: "Overdrive"
+        enabled: root.editable
+        opacity: enabled ? 1 : 0.55
+        value: root.mode.display_overdrive === true ? "on" : root.mode.display_overdrive === false ? "off" : ""
+        options: [
+          { value: "", label: root.t("keepCurrent") },
+          { value: "on", label: root.t("onLabel") },
+          { value: "off", label: root.t("off") }
+        ]
+        onChanged: choice => root.stage("display_overdrive", choice === "on" ? true : choice === "off" ? false : null)
+      }
+    }
+  }
 }

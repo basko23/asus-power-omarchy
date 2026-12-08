@@ -48,6 +48,9 @@ pub(crate) struct Mode {
     pub(crate) cpu_boost: Option<String>,
     pub(crate) cpu_governor: Option<String>,
     pub(crate) gpu_clock_max: Option<u32>,
+    pub(crate) gpu_mode: Option<String>,
+    pub(crate) display_refresh: Option<String>,
+    pub(crate) display_overdrive: Option<bool>,
 }
 
 fn mode_name(value: &str) -> Result<&str> {
@@ -119,6 +122,12 @@ impl Mode {
         }
         if self.gpu_clock_max.is_some_and(|mhz| !(crate::safety::GPU_CLOCK_MIN..=3500).contains(&mhz)) {
             return Err("Invalid GPU graphics clock limit.".into());
+        }
+        if self.gpu_mode.as_deref().is_some_and(|m| !matches!(m, "eco" | "standard" | "optimized" | "smart")) {
+            return Err("Invalid mode GPU setting.".into());
+        }
+        if self.display_refresh.as_deref().is_some_and(|r| !matches!(r, "low" | "high" | "auto")) {
+            return Err("Invalid mode display refresh setting.".into());
         }
         for curve in [&mut self.fan_cpu, &mut self.fan_gpu, &mut self.fan_mid]
             .into_iter()
@@ -396,7 +405,7 @@ fn edit<T>(update: impl FnOnce(&mut Modes) -> Result<T>) -> Result<T> {
 fn summary(db: &Modes) -> serde_json::Value {
     let modes = db.ordered().into_iter().filter_map(|id| {
         let mode = db.modes.get(&id)?;
-        Some(serde_json::json!({ "id": id, "name": mode.name, "base": mode.base, "builtin": id < 3 }))
+        Some(serde_json::json!({ "id": id, "name": mode.name, "base": mode.base, "builtin": id < 3, "display_refresh": mode.display_refresh }))
     }).collect::<Vec<_>>();
     serde_json::json!({ "mode": db.mode, "modes": modes, "mode_ac": db.mode_ac,
         "mode_battery": db.mode_battery })
@@ -612,6 +621,12 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         if let Some(limit) = armoury_limit(name).filter(|limit| limit.min < limit.max) {
             set_armoury(name, value.clamp(limit.min, limit.max))?;
         }
+    }
+    if let Some(ref gpu_target) = mode.gpu_mode {
+        let _ = crate::gpu_modes::run(&["gpu-select", gpu_target]);
+    }
+    if let Some(overdrive) = mode.display_overdrive {
+        let _ = crate::laptop::run(&["overdrive", if overdrive { "1" } else { "0" }]);
     }
     if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
         if let Some(mhz) = mode.gpu_clock_max {

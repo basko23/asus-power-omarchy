@@ -59,6 +59,8 @@ struct Status {
     frequency: Option<Limit>,
     frequency_requires_root: bool,
     cpu_temp: Option<f64>,
+    cpu_load: Option<f64>,
+    total_power_w: Option<f64>,
     boost: Option<bool>,
     governor: Option<String>,
     governors: Vec<String>,
@@ -91,6 +93,7 @@ struct Gpu {
     default_limit: Option<u32>,
     power_range: Option<Limit>,
     temperature: Option<f64>,
+    utilization: Option<u32>,
     clock: Option<u32>,
     max_clock: Option<u32>,
     clock_range: Option<Limit>,
@@ -241,6 +244,64 @@ fn set_armoury(name: &str, watts: u32) -> Result<()> {
     write_value(&Path::new(ARMOURY).join(name).join("current_value"), watts)
 }
 
+fn cpu_load() -> Option<f64> {
+    let line = fs::read_to_string("/proc/stat").ok()?.lines().next()?.to_owned();
+    let vals: Vec<u64> = line
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    if vals.len() < 4 {
+        return None;
+    }
+    let idle = vals[3].saturating_add(vals.get(4).copied().unwrap_or(0));
+    let total: u64 = vals.iter().sum();
+    let state_path = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .join("asus-power-cpu.stat");
+    let prev = fs::read_to_string(&state_path).ok().and_then(|s| {
+        let mut parts = s.split_whitespace();
+        Some((parts.next()?.parse::<u64>().ok()?, parts.next()?.parse::<u64>().ok()?))
+    });
+    let _ = fs::write(&state_path, format!("{total} {idle}\n"));
+    let (prev_total, prev_idle) = prev?;
+    let dt = total.saturating_sub(prev_total);
+    let di = idle.saturating_sub(prev_idle);
+    if dt == 0 {
+        return Some(0.0);
+    }
+    Some(((dt.saturating_sub(di)) as f64 / dt as f64 * 100.0).clamp(0.0, 100.0))
+}
+
+fn hwmon_power_w(chip: &str) -> Option<f64> {
+    fs::read_dir("/sys/class/hwmon")
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find_map(|path| {
+            (read::<String>(path.join("name")).as_deref() == Some(chip))
+                .then(|| read::<u64>(path.join("power1_input")).map(|uw| uw as f64 / 1_000_000.0))
+                .flatten()
+        })
+}
+
+fn total_power_w(gpu_live: Option<&Gpu>) -> Option<f64> {
+    if let Some(bat_uw) = read::<u64>("/sys/class/power_supply/BAT0/power_now")
+        && bat_uw > 0
+    {
+        return Some(bat_uw as f64 / 1_000_000.0);
+    }
+    let apu = hwmon_power_w("amdgpu");
+    let dgpu = gpu_live.and_then(|g| g.power);
+    match (apu, dgpu) {
+        (Some(a), Some(d)) => Some(a + d),
+        (Some(a), None) => Some(a),
+        (None, Some(d)) => Some(d),
+        (None, None) => None,
+    }
+}
+
 fn cpu_temperature() -> Option<f64> {
     fs::read_dir("/sys/class/hwmon")
         .ok()?
@@ -305,6 +366,8 @@ fn status() -> Status {
                 .is_err()
         }),
         cpu_temp: cpu_temperature(),
+        cpu_load: cpu_load(),
+        total_power_w: total_power_w(gpu_live.as_ref()),
         boost: read::<u32>(BOOST).map(|value| value == 1),
         governor: cpu_setting("scaling_governor"),
         governors: cpu_options("scaling_available_governors"),
@@ -350,7 +413,7 @@ fn gpu() -> Result<Gpu> {
         &[
             "-i",
             "0",
-            "--query-gpu=name,power.draw,enforced.power.limit,power.default_limit,power.min_limit,power.max_limit,temperature.gpu,clocks.current.graphics,clocks.max.graphics",
+            "--query-gpu=name,power.draw,enforced.power.limit,power.default_limit,power.min_limit,power.max_limit,temperature.gpu,utilization.gpu,clocks.current.graphics,clocks.max.graphics",
             "--format=csv,noheader,nounits",
         ],
     )?;
@@ -363,6 +426,7 @@ fn gpu() -> Result<Gpu> {
         min,
         max,
         temp,
+        util,
         clock,
         max_clock,
     ] = fields.as_slice()
@@ -380,6 +444,7 @@ fn gpu() -> Result<Gpu> {
             },
         ),
         temperature: temp.parse().ok(),
+        utilization: util.parse().ok(),
         clock: clock.parse().ok(),
         max_clock: max_clock.parse().ok(),
         clock_range: max_clock.parse().ok().and_then(safety::gpu_clock_range),

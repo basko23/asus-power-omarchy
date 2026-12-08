@@ -227,6 +227,7 @@ Panel {
   }
 
   Process { id: shareMode }
+  Process { id: refreshModeProc }
 
   Process {
     id: actions
@@ -263,6 +264,12 @@ Panel {
           if (root.operation === "mode-select" && !shareMode.running) {
             shareMode.command = [root.localTool, "mode-share", String(root.operationArgs[1]), root.operationArgs[2] ?? "current"]
             shareMode.running = true
+            const chosen = (root.catalog.modes ?? []).find(m => m.id === Number(root.operationArgs[1]))
+            if (chosen?.display_refresh) {
+              preferences.automaticRefresh = chosen.display_refresh === "auto"
+              refreshModeProc.command = [root.localTool, "refresh", chosen.display_refresh]
+              refreshModeProc.running = true
+            }
           }
           if (["mode-update", "mode-remove"].includes(root.operation) && root.modePage)
             root.readMode()
@@ -296,11 +303,13 @@ Panel {
 
   component MetricTile: Rectangle {
     property string label: ""
+    property string badge: ""
     property string value: ""
+    property string subtext: ""
     property bool accentValue: false
     Layout.fillWidth: true
     Layout.preferredWidth: 1
-    implicitHeight: tileColumn.implicitHeight + Style.spacing.xs * 2
+    implicitHeight: tileColumn.implicitHeight + Style.spacing.sm * 2
     radius: Style.cornerRadius
     color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
     border.width: 1
@@ -309,30 +318,56 @@ Panel {
     ColumnLayout {
       id: tileColumn
       anchors.fill: parent
-      anchors.margins: Style.spacing.xs
-      spacing: 1
+      anchors.margins: Style.spacing.sm
+      spacing: 2
 
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: Style.spacing.xs
+
+        Text {
+          Layout.fillWidth: true
+          text: tileRoot.label
+          textFormat: Text.PlainText
+          elide: Text.ElideRight
+          color: Commons.Color.popups.text
+          opacity: 0.72
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+        Text {
+          visible: tileRoot.badge !== ""
+          text: tileRoot.badge
+          textFormat: Text.PlainText
+          color: Commons.Color.accent
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+      }
       Text {
         Layout.fillWidth: true
-        text: parent.parent.label
+        text: tileRoot.value
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: tileRoot.accentValue ? Commons.Color.accent : Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.subtitle
+        font.bold: true
+      }
+      Text {
+        Layout.fillWidth: true
+        visible: tileRoot.subtext !== ""
+        text: tileRoot.subtext
         textFormat: Text.PlainText
         elide: Text.ElideRight
         color: Commons.Color.popups.text
-        opacity: 0.72
+        opacity: 0.68
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }
-      Text {
-        Layout.fillWidth: true
-        text: parent.parent.value
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-        color: parent.parent.accentValue ? Commons.Color.accent : Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
-        font.bold: true
-      }
     }
+    id: tileRoot
   }
 
   KeyboardPanel {
@@ -447,25 +482,44 @@ Panel {
                 spacing: Style.spacing.xs
 
                 MetricTile {
-                  label: root.hw.ac === false ? root.t("battery") : root.t("ac")
-                  value: root.hw.battery != null ? root.reading(root.hw.battery) + "%" : (root.hw.ac === false ? root.t("battery") : root.t("ac"))
-                  accentValue: root.hw.ac === true
-                }
-                MetricTile {
-                  visible: root.hardwareState.cpu_temp != null
                   label: "CPU"
-                  value: root.reading(root.hardwareState.cpu_temp) + " °C"
+                  badge: root.hardwareState.cpu_load != null ? root.reading(root.hardwareState.cpu_load) + "%" : ""
+                  value: root.hardwareState.cpu_temp != null ? root.reading(root.hardwareState.cpu_temp) + " °C" : "—"
+                  subtext: root.hw.fan_rpms?.cpu != null ? root.reading(root.hw.fan_rpms.cpu) + " RPM" : ""
                   accentValue: (root.hardwareState.cpu_temp ?? 0) >= 80
                 }
                 MetricTile {
-                  visible: root.hw.fan_rpms?.cpu != null
-                  label: root.t("cpuFan")
-                  value: root.reading(root.hw.fan_rpms?.cpu ?? 0) + " RPM"
+                  label: "GPU"
+                  badge: {
+                    const rt = root.hardwareState.gpu_state?.runtime
+                    const live = root.hardwareState.gpu_live
+                    if (rt === "active" && live?.utilization != null) return root.reading(live.utilization) + "%"
+                    if (rt === "suspended") return "D3"
+                    return "Eco"
+                  }
+                  value: {
+                    const rt = root.hardwareState.gpu_state?.runtime
+                    const live = root.hardwareState.gpu_live
+                    if (rt === "active" && live?.temperature != null) return root.reading(live.temperature) + " °C"
+                    return "0 W"
+                  }
+                  subtext: {
+                    const rpm = root.hw.fan_rpms?.gpu != null ? root.reading(root.hw.fan_rpms.gpu) + " RPM" : ""
+                    const rt = root.hardwareState.gpu_state?.runtime
+                    const live = root.hardwareState.gpu_live
+                    if (rt === "active" && live?.power != null) {
+                      return (rpm !== "" ? rpm + " · " : "") + root.reading(live.power, 1) + " W"
+                    }
+                    return rpm
+                  }
+                  accentValue: (root.hardwareState.gpu_live?.temperature ?? 0) >= 80
                 }
                 MetricTile {
-                  visible: root.hw.fan_rpms?.gpu != null
-                  label: root.t("gpuFan")
-                  value: root.reading(root.hw.fan_rpms?.gpu ?? 0) + " RPM"
+                  label: root.hw.ac === false ? root.t("battery") : root.t("ac")
+                  badge: root.hw.battery != null ? root.reading(root.hw.battery) + "%" : ""
+                  value: root.hardwareState.total_power_w != null ? root.reading(root.hardwareState.total_power_w, 1) + " W" : "—"
+                  subtext: root.activeModeName
+                  accentValue: root.hw.ac === true
                 }
               }
 

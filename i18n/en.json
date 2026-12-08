@@ -198,5 +198,9 @@
   "helperUpdateBtn": "Update helper",
   "gpuStatusOff": "GPU powered off (Eco)",
   "gpuStatusSleeping": "GPU sleeping (D3cold)",
+  "modeGpuDisplay": "Mode graphics & display",
+  "keepCurrent": "Keep",
+  "onLabel": "On",
+  "hintModeGpuDisplay": "Automatically applies a GPU mode, internal display refresh rate, and Panel Overdrive whenever this custom performance mode is activated.",
   "hintPolkit": "Installs a Polkit policy and rule for active local wheel users so the panel stops asking for your password on every click. Requires one password confirmation."
 }
