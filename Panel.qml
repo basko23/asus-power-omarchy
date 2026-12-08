@@ -649,9 +649,11 @@ Panel {
 
                 GridLayout {
                   width: parent.width
-                  columns: preferences.iconOnlyModes
-                    ? Math.min(5, Math.max(1, (root.catalog.modes ?? []).length))
-                    : Math.min(3, Math.max(1, (root.catalog.modes ?? []).length))
+                  columns: {
+                    const count = (root.catalog.modes ?? []).length
+                    if (preferences.iconOnlyModes) return Math.min(5, Math.max(1, count))
+                    return count === 4 ? 2 : Math.min(3, Math.max(1, count))
+                  }
                   columnSpacing: Style.spacing.xs
                   rowSpacing: Style.spacing.xs
                   Repeater {

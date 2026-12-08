@@ -16,6 +16,7 @@ const STATE: &str = "/var/lib/asus-power-omarchy/modes.json";
 const BALANCED: u8 = 0;
 const TURBO: u8 = 1;
 const SILENT: u8 = 2;
+const EXTRA_SILENT_NAME: &str = "Extra Silent";
 const MAX_MODES: u8 = 20;
 const DEFAULT_TEMP: u8 = 96;
 const FANS: [&str; 3] = ["cpu", "gpu", "mid"];
@@ -199,7 +200,37 @@ pub(crate) struct Modes {
     pub(crate) mode: u8,
     pub(crate) mode_ac: u8,
     pub(crate) mode_battery: u8,
+    pub(crate) extra_silent_seeded: bool,
     pub(crate) modes: BTreeMap<u8, Mode>,
+}
+
+fn extra_silent_mode() -> Mode {
+    let mut ppt = BTreeMap::new();
+    for attr in PPT {
+        if let Some(limit) = armoury_limit(attr).filter(|l| l.min < l.max) {
+            ppt.insert(attr.into(), limit.min);
+        }
+    }
+    let cpu_freq_mhz = crate::frequency_limits(&crate::policies())
+        .map(|limit| 1800u32.clamp(limit.min.div_ceil(1000), limit.max / 1000))
+        .or(Some(1800));
+    Mode {
+        base: SILENT,
+        name: EXTRA_SILENT_NAME.into(),
+        icon: Some("󰖔".into()),
+        fans_apply: false,
+        power_apply: !ppt.is_empty(),
+        ppt: ppt.clone(),
+        ppt_battery: ppt,
+        cpu_temp: Some(crate::safety::CPU_TEMP_MIN),
+        cpu_boost: Some("disabled".into()),
+        cpu_governor: Some("powersave".into()),
+        cpu_freq_mhz,
+        gpu_mode: Some("eco".into()),
+        display_refresh: Some("low".into()),
+        display_overdrive: Some(false),
+        ..Mode::default()
+    }
 }
 
 impl Default for Modes {
@@ -208,6 +239,7 @@ impl Default for Modes {
             mode: BALANCED,
             mode_ac: TURBO,
             mode_battery: SILENT,
+            extra_silent_seeded: false,
             modes: [
                 (SILENT, Mode::new(SILENT, "Silent")),
                 (BALANCED, Mode::new(BALANCED, "Balanced")),
@@ -292,10 +324,35 @@ impl Modes {
         Ok(())
     }
 
+    fn seed_extra_silent(&mut self) {
+        if self.extra_silent_seeded {
+            return;
+        }
+        self.extra_silent_seeded = true;
+        let exists = self
+            .modes
+            .values()
+            .any(|mode| mode.name.eq_ignore_ascii_case(EXTRA_SILENT_NAME));
+        if !exists && let Some(slot) = self.free_slot() {
+            self.modes.insert(slot, extra_silent_mode());
+        }
+    }
+
     fn ordered(&self) -> Vec<u8> {
-        [SILENT, BALANCED, TURBO]
+        let extra = self
+            .modes
+            .iter()
+            .find(|(id, mode)| **id >= 3 && mode.name.eq_ignore_ascii_case(EXTRA_SILENT_NAME))
+            .map(|(id, _)| *id);
+        extra
             .into_iter()
-            .chain(self.modes.keys().copied().filter(|id| *id >= 3))
+            .chain([SILENT, BALANCED, TURBO])
+            .chain(
+                self.modes
+                    .keys()
+                    .copied()
+                    .filter(|id| *id >= 3 && Some(*id) != extra),
+            )
             .collect()
     }
 
@@ -362,6 +419,7 @@ fn mode_for_profile(profile: &str) -> Option<u8> {
 
 fn initial() -> Modes {
     let mut db = Modes::default();
+    db.seed_extra_silent();
     let base = current_base();
     db.mode = base;
     let on_ac = laptop::ac().unwrap_or(true);
@@ -381,6 +439,7 @@ pub(crate) fn load() -> Result<Option<Modes>> {
         Ok(data) => {
             let mut db: Modes = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
             db.restore_presets()?;
+            db.seed_extra_silent();
             Ok(Some(db))
         }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -1007,6 +1066,28 @@ mod tests {
         assert_eq!(db.source(false), BALANCED);
         assert_eq!(db.mode, BALANCED);
         assert!(db.remove(BALANCED).is_err());
+    }
+
+    #[test]
+    fn extra_silent_preset_seeds_once_and_targets_minimum_power() {
+        let mut db = Modes::default();
+        db.seed_extra_silent();
+        let id = db.ordered()[0];
+        assert_eq!(id, 3);
+        let mode = db.get(id).unwrap();
+        assert_eq!(mode.name, EXTRA_SILENT_NAME);
+        assert_eq!(mode.base, SILENT);
+        assert_eq!(mode.icon.as_deref(), Some("󰖔"));
+        assert_eq!(mode.cpu_governor.as_deref(), Some("powersave"));
+        assert_eq!(mode.cpu_boost.as_deref(), Some("disabled"));
+        assert_eq!(mode.cpu_temp, Some(crate::safety::CPU_TEMP_MIN));
+        assert_eq!(mode.gpu_mode.as_deref(), Some("eco"));
+        assert_eq!(mode.display_refresh.as_deref(), Some("low"));
+        assert_eq!(mode.display_overdrive, Some(false));
+        assert!(!mode.fans_apply);
+        db.remove(id).unwrap();
+        db.seed_extra_silent();
+        assert_eq!(db.ordered(), [SILENT, BALANCED, TURBO]);
     }
 
     #[test]

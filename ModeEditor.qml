@@ -121,7 +121,11 @@ Column {
 
     GridLayout {
       width: parent.width
-      columns: root.iconOnlyModes ? Math.min(5, Math.max(1, (root.catalog?.modes ?? []).length)) : Math.min(3, Math.max(1, (root.catalog?.modes ?? []).length))
+      columns: {
+        const count = (root.catalog?.modes ?? []).length
+        if (root.iconOnlyModes) return Math.min(5, Math.max(1, count))
+        return count === 4 ? 2 : Math.min(3, Math.max(1, count))
+      }
       columnSpacing: Style.spacing.xs
       rowSpacing: Style.spacing.xs
       Repeater {
