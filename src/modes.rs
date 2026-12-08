@@ -737,26 +737,26 @@ struct Baseline {
 pub(crate) fn detect_user_home() -> Option<String> {
     let target_uid = std::env::var("PKEXEC_UID").ok();
     let target_user = std::env::var("SUDO_USER").ok();
-    if let Ok(passwd) = fs::read_to_string("/etc/passwd") {
-        for line in passwd.lines() {
-            let mut cols = line.split(':');
-            let user = cols.next()?;
-            let _pw = cols.next()?;
-            let uid = cols.next()?;
-            let _gid = cols.next()?;
-            let _gecos = cols.next()?;
-            let home = cols.next()?;
-            if (target_uid.as_deref() == Some(uid) || target_user.as_deref() == Some(user))
-                && home.starts_with("/home/")
-                && Path::new(home).is_dir()
-            {
-                return Some(home.to_owned());
-            }
+    if target_uid.is_none() && target_user.is_none() {
+        return None;
+    }
+    let passwd = fs::read_to_string("/etc/passwd").ok()?;
+    for line in passwd.lines() {
+        let mut cols = line.split(':');
+        let user = cols.next()?;
+        let _pw = cols.next()?;
+        let uid = cols.next()?;
+        let _gid = cols.next()?;
+        let _gecos = cols.next()?;
+        let home = cols.next()?;
+        if (target_uid.as_deref() == Some(uid) || target_user.as_deref() == Some(user))
+            && home.starts_with("/home/")
+            && fs::symlink_metadata(home).is_ok_and(|m| m.file_type().is_dir())
+        {
+            return Some(home.to_owned());
         }
     }
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| h.starts_with("/home/") && Path::new(h).is_dir())
+    None
 }
 
 fn current_aspm() -> Option<String> {
@@ -1134,7 +1134,7 @@ fn watch_loop() -> Result<()> {
                         if let Some(previous) = controller.take() {
                             previous.restore(true);
                         }
-                        let _ = crate::full_system_uninstall(&home, false);
+                        let _ = crate::full_system_uninstall(false);
                         std::process::exit(0);
                     }
                 } else {
