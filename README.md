@@ -11,18 +11,13 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ## Install (Pinned Commit, Build From Source)
 
-Check out an explicit reviewed 40-character commit SHA in detached `HEAD` mode (for example, the verified commit SHA shown on Omarchy Plugin Marketplace or a release commit) before building and installing the root helper:
+Replace `<40-char-commit-sha>` with the verified commit SHA shown on Omarchy Plugin Marketplace (or a release commit) and run:
 
 ```bash
-git clone https://github.com/basko23/asus-power-omarchy.git
-cd asus-power-omarchy
-git checkout --detach <40-char-commit-sha>
-./install.sh user
-./install.sh system
-omarchy-restart-shell
+git clone https://github.com/basko23/asus-power-omarchy.git && cd asus-power-omarchy && git checkout --detach <40-char-commit-sha> && ./install.sh user && ./install.sh system && omarchy-restart-shell
 ```
 
-> Requires Rust (`cargo`). `./install.sh user` builds the release binary locally from the checked-out commit and installs the Omarchy plugin (`io.github.basko23.asus-power`); `./install.sh system` verifies a clean checkout, prints the exact commit SHA being installed, and installs the root helper, systemd daemon, and scoped Polkit rule.
+> Requires Rust (`cargo`). `./install.sh user` builds the release binary locally from the checked-out commit and installs the Omarchy plugin (`io.github.basko23.asus-power`); `./install.sh system` verifies a clean detached-`HEAD` checkout, rebuilds and checks the embedded binary SHA, and installs the root helper, systemd daemon, and scoped Polkit rule.
 >
 > Missing optional ASUS packages (`asusctl`, `Cardwire`, `supergfxctl`) are detected automatically and can be installed from the plugin (always with an explicit admin authentication prompt).
 
@@ -54,7 +49,7 @@ Live Omarchy theme integration (`Tokyo Night` · `Catppuccin Latte` · `Gruvbox`
 ### Hybrid Graphics (`FW` / `Cardwire` / `SGX`)
 - One-click switching between **Eco**, **Standard**, **Optimized**, **Smart** (Cardwire), and **Ultimate** (MUX laptops).
 - **Cardwire Smart App Allowlist:** choose which apps may wake the NVIDIA RTX GPU while everything else stays on the iGPU at 0 W.
-- **RTX Sleep in Standard (`AQ_DRM_DEVICES`):** one-click toggle writing `~/.config/uwsm/env.d/80-asus-power-igpu` so Hyprland stops holding `/dev/nvidia0` open.
+- **RTX Sleep in Standard (`AQ_DRM_DEVICES`):** one-click toggle writing `~/.config/uwsm/env.d/80-asus-power-igpu`, which dynamically resolves the stable iGPU PCI path at login to a colon-free `/dev/dri/cardN` node (verified as an existing char device) so Hyprland stops holding `/dev/nvidia0` open without breaking Aquamarine.
 - **Zero-Wake Telemetry:** NVIDIA telemetry is only queried when PCIe runtime status is `active`, never waking a sleeping dGPU.
 
 ### Keyboard, Aura RGB & Special Keys
@@ -100,12 +95,7 @@ Designed for any Linux ASUS laptop exposing standard kernel interfaces (`asus-nb
 Fetch upstream commits and check out the exact 40-character commit SHA you reviewed before rebuilding and reinstalling:
 
 ```bash
-cd asus-power-omarchy
-git fetch origin
-git checkout --detach <new-40-char-commit-sha>
-./install.sh user
-./install.sh system
-omarchy-restart-shell
+cd asus-power-omarchy && git fetch origin && git checkout --detach <new-40-char-commit-sha> && ./install.sh user && ./install.sh system && omarchy-restart-shell
 ```
 
 ### Complete Uninstall (Restores Pre-Install State Automatically)
