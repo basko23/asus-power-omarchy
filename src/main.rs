@@ -634,15 +634,17 @@ fn check_update() -> Result<serde_json::Value> {
 }
 
 fn update_plugin() -> Result<()> {
+    let home = env::var("HOME").map_err(|_| "HOME is not set.")?;
+    let script = PathBuf::from(&home).join(".local/share/asus-power-omarchy/quick-install.sh");
     let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
-    if Path::new(launcher).is_file() {
+    if Path::new(launcher).is_file() && script.is_file() {
         Command::new(launcher)
-            .arg("curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/quick-install.sh | bash")
+            .arg(script.to_string_lossy().as_ref())
             .spawn()
             .map_err(|e| e.to_string())?;
         Ok(())
     } else {
-        Err("Run `curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/quick-install.sh | bash` in a terminal.".into())
+        Err("Open https://github.com/basko23/asus-power-omarchy/releases/latest to download the latest release.".into())
     }
 }
 
