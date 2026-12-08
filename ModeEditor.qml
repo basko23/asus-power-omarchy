@@ -35,7 +35,7 @@ Column {
   function t(key) { return strings ? strings.t(key) : key }
   function modeIcon(m) {
     if (m?.icon) return m.icon
-    return ["󰾅", "󰓅", "󰌪"][m?.base ?? 0] ?? "󰓅"
+    return ["󰾅", "󱐋", "󰌪"][m?.base ?? 0] ?? "󰓅"
   }
   readonly property var iconChoices: ["󰌪", "󰾅", "󰓅", "󱐋", "󰈸", "󰖔", "󰊗", "󰣆", "󰒋", "󰚥"]
 
