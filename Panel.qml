@@ -470,6 +470,24 @@ Panel {
 
               SectionCard {
                 width: parent.width
+                visible: root.hardwareState.privileged_helper === true && root.hardwareState.polkit_configured === false
+                title: root.t("polkitTitle")
+                hint: root.t("hintPolkit")
+
+                headerRight: [
+                  Button {
+                    text: root.t("polkitEnable")
+                    bordered: true
+                    selected: true
+                    focusable: true
+                    enabled: root.writable
+                    onClicked: root.call(["polkit-install"], true)
+                  }
+                ]
+              }
+
+              SectionCard {
+                width: parent.width
                 title: root.t("performanceMode")
                 hint: root.t("hintPerformanceMode")
 

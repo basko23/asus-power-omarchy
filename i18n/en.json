@@ -191,5 +191,8 @@
   "hintAuraLighting": "Configures ASUS Aura RGB keyboard effects via asusd or direct USB HID (0x5D). Sensor modes dynamically color the keyboard by CPU temperature, battery level, power source, or GPU mode without wearing out flash memory.",
   "hintAuraZones": "Sets individual static RGB colors for each zone on 4-zone Aura keyboards.",
   "hintAuraProfiles": "Save named keyboard lighting presets and optionally bind a preset to a game process name (e.g. cs2). The daemon automatically switches lighting while that game is running and restores it on exit.",
-  "hintSpecialKeys": "Configures actions for the hardware ROG key and Fan (Fn+F5) key via evdev without blocking desktop shortcuts."
+  "hintSpecialKeys": "Configures actions for the hardware ROG key and Fan (Fn+F5) key via evdev without blocking desktop shortcuts.",
+  "polkitTitle": "Passwordless controls",
+  "polkitEnable": "Enable once",
+  "hintPolkit": "Installs a Polkit policy and rule for active local wheel users so the panel stops asking for your password on every click. Requires one password confirmation."
 }

@@ -25,6 +25,10 @@ const BOOST: &str = "/sys/devices/system/cpu/cpufreq/boost";
 const NVIDIA: &str = "/usr/bin/nvidia-smi";
 const RYZENADJ: &str = "/usr/bin/ryzenadj";
 const LOCAL_RYZENADJ: &str = "/usr/local/bin/ryzenadj";
+const POLKIT_ACTION: &str = "/usr/share/polkit-1/actions/io.github.basko23.asus-power.policy";
+const POLKIT_RULE: &str = "/etc/polkit-1/rules.d/50-asus-power-omarchy.rules";
+const POLKIT_ACTION_XML: &str = include_str!("../polkit/io.github.basko23.asus-power.policy");
+const POLKIT_RULE_JS: &str = include_str!("../polkit/50-asus-power-omarchy.rules");
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -63,6 +67,7 @@ struct Status {
     ryzenadj: bool,
     gpu_available: bool,
     privileged_helper: bool,
+    polkit_configured: bool,
     laptop: laptop::Laptop,
     saved_profile: bool,
     thermal_target: Option<u32>,
@@ -312,6 +317,7 @@ fn status() -> Status {
         active_aura_profile: profiles::active_aura_profile(),
         keys: keys::load_config(),
         privileged_helper: Path::new("/usr/local/bin/asus-power-omarchy").is_file(),
+        polkit_configured: Path::new(POLKIT_ACTION).is_file() && Path::new(POLKIT_RULE).is_file(),
     }
 }
 
@@ -478,6 +484,21 @@ fn run(args: &[&str]) -> Result<()> {
         ["gpu-clock", min, max] => gpu_clock(number(min)?, number(max)?),
         ["gpu-clock-reset"] => command(NVIDIA, &["-i", "0", "--reset-gpu-clocks"]).map(|_| ()),
         [kind @ ("ryzen-slow" | "ryzen-fast" | "ryzen-temp"), value] => ryzen_limit(kind, number(value)?),
+        ["polkit-install"] => {
+            if let Some(parent) = Path::new(POLKIT_ACTION).parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            if let Some(parent) = Path::new(POLKIT_RULE).parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::write(POLKIT_ACTION, POLKIT_ACTION_XML).map_err(|e| e.to_string())?;
+            fs::write(POLKIT_RULE, POLKIT_RULE_JS).map_err(|e| e.to_string())
+        }
+        ["polkit-remove"] => {
+            let _ = fs::remove_file(POLKIT_RULE);
+            let _ = fs::remove_file(POLKIT_ACTION);
+            Ok(())
+        }
         _ => laptop::run(args).or_else(|| modes::run(args)).or_else(|| gpu_modes::run(args)).or_else(|| keys::run(args)).or_else(|| profiles::run(args)).unwrap_or_else(|| Err("Usage: asus-power-omarchy status|gpu|frequency|boost|sustained|short|gpu-power|gpu-power-reset|gpu-clock|gpu-clock-reset|ryzen-slow|ryzen-fast|ryzen-temp".into())),
     }
 }

@@ -39,13 +39,18 @@ pub(crate) struct Laptop {
 }
 
 fn power_supply(kind: &str) -> Vec<PathBuf> {
-    fs::read_dir("/sys/class/power_supply")
+    let mut paths: Vec<PathBuf> = fs::read_dir("/sys/class/power_supply")
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| read::<String>(path.join("type")).as_deref() == Some(kind))
-        .collect()
+        .filter(|path| {
+            read::<String>(path.join("type")).as_deref() == Some(kind)
+                && read::<String>(path.join("scope")).as_deref() != Some("Device")
+        })
+        .collect();
+    paths.sort();
+    paths
 }
 
 pub(crate) fn ac() -> Option<bool> {
