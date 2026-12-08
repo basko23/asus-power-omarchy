@@ -23,7 +23,10 @@ Column {
   readonly property var attrs: detail?.attrs ?? ({})
   readonly property var curves: detail?.curves ?? ({})
   readonly property var safety: detail?.safety ?? ({})
-  readonly property bool builtin: selectedMode < 3
+  readonly property bool builtin: {
+    const found = (catalog?.modes ?? []).find(m => m.id === selectedMode)
+    return found ? found.builtin === true : selectedMode < 4
+  }
   readonly property bool hasMode: detail?.id === selectedMode
   readonly property bool editable: hasMode && !builtin && !busy && writable
 
