@@ -792,7 +792,7 @@ pub(crate) fn record_installed_dep(pkg: &str) -> Result<()> {
     Ok(())
 }
 
-fn restore_defaults(remove_deps: bool) -> Result<()> {
+pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
     let _guard = lock()?;
     let baseline: Baseline = fs::read(BASELINE)
         .ok()

@@ -239,5 +239,10 @@
   "hintIconsOnly": "Displays compact mode icons instead of full mode names, and shows the active mode icon on the top bar button.",
   "hintGpuEngine": "Selects which backend manages hybrid graphics switching: Firmware (ASUS ACPI), Cardwire (D-Bus + Smart mode), or Supergfx.",
   "hintChargeOnce": "Temporarily raises the battery charge limit to 100% for one full charge cycle before you travel.",
+  "uninstallTitle": "Uninstall ASUS Power",
+  "uninstallBtn": "Uninstall",
+  "uninstallConfirmBtn": "Confirm uninstall",
+  "uninstallConfirmText": "Restores your laptop to its pre-install state (baseline profile, CPU/fan/ASPM settings), removes packages installed by this plugin, deletes the daemon and plugin files, and restarts Omarchy shell.",
+  "hintUninstall": "Completely removes ASUS Power from your system: restores the pre-install hardware baseline, removes any optional packages installed via the plugin, deletes the systemd service, Polkit rule, and plugin files, and restores your original Omarchy bar widgets.",
   "hintPolkit": "Installs a Polkit policy and rule for active local wheel users so the panel stops asking for your password on every click. Requires one password confirmation."
 }

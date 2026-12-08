@@ -61,6 +61,7 @@ Panel {
   property string auraZone: "1"
   property int purgeDuration: 20
   property int purgeRemaining: 0
+  property bool uninstallConfirm: false
 
   PersistentProperties {
     id: preferences
@@ -299,6 +300,16 @@ Panel {
 
   Process { id: shareMode }
   Process { id: refreshModeProc }
+  Process {
+    id: disableIntegrateProc
+    onExited: {
+      root.call(["system-uninstall", Quickshell.env("HOME")], true)
+    }
+  }
+  Process {
+    id: restartShellProc
+    command: ["/usr/share/omarchy/bin/omarchy-restart-shell"]
+  }
 
   Process {
     id: actions
@@ -330,6 +341,9 @@ Panel {
           } catch (_) { root.show("statusError", true, "") }
         } else if (root.operation === "fan-info") {
           root.show("fanInfo", false, result.text)
+        } else if (root.operation === "system-uninstall") {
+          root.uninstallConfirm = false
+          restartShellProc.running = true
         } else if (root.operation === "igpu-only") {
           root.show("igpuRelogin", false, "")
           root.refresh()
@@ -1556,6 +1570,81 @@ Panel {
                   options: (root.catalog.modes ?? []).filter(m => m.builtin || root.writable)
                     .map(m => ({ value: String(m.id), label: m.name }))
                   onChanged: value => root.assignMode((root.catalog.modes ?? []).find(m => m.id === Number(value)), "battery")
+                }
+              }
+            }
+
+            // ===================== COMPLETE UNINSTALL (BOTTOM OF POWER TAB) =====================
+            SectionCard {
+              width: parent.width
+              visible: root.tab === "power"
+              icon: "󰩹"
+              title: root.t("uninstallTitle")
+              hint: root.t("hintUninstall")
+              accentColor: Commons.Color.urgent
+
+              headerRight: [
+                Button {
+                  visible: !root.uninstallConfirm
+                  text: root.t("uninstallBtn")
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable
+                  onClicked: root.uninstallConfirm = true
+                }
+              ]
+
+              Column {
+                width: parent.width
+                visible: root.uninstallConfirm
+                spacing: Style.spacing.sm
+
+                Text {
+                  width: parent.width
+                  text: root.t("uninstallConfirmText")
+                  textFormat: Text.PlainText
+                  wrapMode: Text.WordWrap
+                  color: Commons.Color.popups.text
+                  opacity: 0.85
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                }
+
+                RowLayout {
+                  width: parent.width
+                  spacing: Style.spacing.sm
+
+                  Button {
+                    Layout.fillWidth: true
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
+                    text: root.t("discard")
+                    bordered: true
+                    focusable: true
+                    enabled: !actions.running
+                    onClicked: root.uninstallConfirm = false
+                  }
+
+                  Button {
+                    Layout.fillWidth: true
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
+                    text: root.t("uninstallConfirmBtn")
+                    bordered: true
+                    selected: true
+                    focusable: true
+                    enabled: root.writable
+                    onClicked: {
+                      if (root.hardwareState.helper_outdated === true) {
+                        root.show("helperUpdateRequired", true, "")
+                        return
+                      }
+                      disableIntegrateProc.command = [root.localTool, "integrate", "disable"]
+                      disableIntegrateProc.running = true
+                    }
+                  }
                 }
               }
             }
