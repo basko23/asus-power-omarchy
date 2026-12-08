@@ -512,27 +512,30 @@ Panel {
               }
             }
             trailingControl: Component {
-              PanelActionButton {
-                id: checkUpdateBtn
-                iconText: "󰚰"
-                tooltipText: root.t("checkUpdates")
-                focusable: true
-                bordered: true
-                enabled: !actions.running
-                onClicked: root.call(["check-update"], false)
-                HoverHandler {
-                  onHoveredChanged: {
-                    if (hovered) root.setHint(root.t("checkUpdates"), root.t("hintCheckUpdates"), checkUpdateBtn)
-                    else root.clearHint(checkUpdateBtn)
+              Row {
+                spacing: Style.spacing.xs
+                PanelActionButton {
+                  id: checkUpdateBtn
+                  iconText: "󰚰"
+                  tooltipText: root.t("checkUpdates")
+                  focusable: true
+                  bordered: true
+                  enabled: !actions.running
+                  onClicked: root.call(["check-update"], false)
+                  HoverHandler {
+                    onHoveredChanged: {
+                      if (hovered) root.setHint(root.t("checkUpdates"), root.t("hintCheckUpdates"), checkUpdateBtn)
+                      else root.clearHint(checkUpdateBtn)
+                    }
                   }
                 }
-              }
-              PanelActionButton {
-                iconText: "󰑐"
-                tooltipText: root.t("refresh")
-                focusable: true
-                bordered: true
-                onClicked: root.refresh()
+                PanelActionButton {
+                  iconText: "󰑐"
+                  tooltipText: root.t("refresh")
+                  focusable: true
+                  bordered: true
+                  onClicked: root.refresh()
+                }
               }
             }
           }
