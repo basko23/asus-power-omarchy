@@ -799,6 +799,32 @@ Panel {
                     }
                   }
                 }
+
+                RowLayout {
+                  width: parent.width
+                  spacing: Style.spacing.xs
+
+                  Text {
+                    text: root.t("igpuSleepLabel")
+                    textFormat: Text.PlainText
+                    color: Commons.Color.popups.text
+                    opacity: 0.82
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+                  InfoHint {
+                    title: root.t("igpuSleepLabel")
+                    hint: root.t("hintIgpuSleep")
+                  }
+                  Item { Layout.fillWidth: true; height: 1 }
+                  ToggleSwitch {
+                    checked: root.hw.igpu_only === true
+                    enabled: !actions.running
+                    foreground: Commons.Color.popups.text
+                    trackHeight: 16
+                    onToggled: root.call(["igpu-only", root.hw.igpu_only === true ? "off" : "on"], false)
+                  }
+                }
               }
 
               SectionCard {

@@ -30,6 +30,7 @@ pub(crate) struct Laptop {
     gpu_backend: Option<&'static str>,
     cardwire: bool,
     gpu_mux: bool,
+    igpu_only: bool,
     overdrive: Option<u32>,
     dynamic_boost: Option<crate::Limit>,
     gpu_temp_target: Option<crate::Limit>,
@@ -69,6 +70,44 @@ pub(crate) fn charge_limit() -> Option<u32> {
 
 fn firmware_flag(name: &str) -> Option<u32> {
     read(Path::new(crate::ARMOURY).join(name).join("current_value"))
+}
+
+fn igpu_env_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join(".config/uwsm/env.d/80-asus-power-igpu"))
+}
+
+fn find_igpu_drm_path() -> Option<String> {
+    let entries = fs::read_dir("/dev/dri/by-path").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with("-card") {
+            continue;
+        }
+        let Some(pci) = name.strip_prefix("pci-").and_then(|s| s.strip_suffix("-card")) else {
+            continue;
+        };
+        let vendor = read::<String>(format!("/sys/bus/pci/devices/{pci}/vendor"));
+        if matches!(vendor.as_deref(), Some("0x1002" | "0x8086")) {
+            return Some(format!("/dev/dri/by-path/{name}"));
+        }
+    }
+    None
+}
+
+fn set_igpu_only(enable: bool) -> Result<()> {
+    let path = igpu_env_path().ok_or("HOME is not set.")?;
+    if !enable {
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    let drm = find_igpu_drm_path().ok_or("No AMD or Intel integrated GPU found in /dev/dri/by-path.")?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&path, format!("export AQ_DRM_DEVICES=\"{drm}\"\n")).map_err(|e| e.to_string())
 }
 
 fn service_active(name: &str) -> bool {
@@ -206,6 +245,7 @@ pub(crate) fn status() -> Laptop {
         },
         cardwire: cardwire && !supergfx,
         gpu_mux: !cardwire && !supergfx && firmware_flag("gpu_mux_mode").is_some(),
+        igpu_only: igpu_env_path().is_some_and(|p| p.is_file()),
         overdrive: firmware_flag("panel_overdrive"),
         dynamic_boost: crate::armoury_limit("nv_dynamic_boost"),
         gpu_temp_target: crate::armoury_limit("nv_temp_target"),
@@ -730,6 +770,7 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
         ["fan-info", profile @ ("quiet" | "balanced" | "performance")] => {
             asus(&["fan-curve", "--mod-profile", profile]).map(|data| print!("{data}"))
         }
+        ["igpu-only", state @ ("on" | "off")] => set_igpu_only(*state == "on"),
         ["gpu-mode", mode] | ["gpu-mode", mode, "firmware"] => {
             gpu_mode(mode, args.len() == 3).map(|notice| print!("{notice}"))
         }

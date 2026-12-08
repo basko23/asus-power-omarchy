@@ -198,6 +198,8 @@
   "helperUpdateBtn": "Обновить",
   "gpuStatusOff": "Видеокарта отключена (Eco)",
   "gpuStatusSleeping": "Видеокарта спит (D3cold)",
+  "igpuSleepLabel": "Сон RTX в Standard (iGPU для Hyprland)",
+  "hintIgpuSleep": "Записывает AQ_DRM_DEVICES для встроенной графики в ~/.config/uwsm/env.d/80-asus-power-igpu, чтобы Hyprland не держал /dev/nvidia0 открытым и RTX могла засыпать в D3cold (~0 Вт) в режиме Standard.\n\nВступает в силу после перезахода в сессию. Выключение переключателя удаляет этот файл. Внешние мониторы, подключённые напрямую к разъёмам NVIDIA, при включении работать не будут.",
   "modeGpuDisplay": "Графика и экран для режима",
   "keepCurrent": "Не менять",
   "onLabel": "Вкл",

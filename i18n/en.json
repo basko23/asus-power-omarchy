@@ -198,6 +198,8 @@
   "helperUpdateBtn": "Update helper",
   "gpuStatusOff": "GPU powered off (Eco)",
   "gpuStatusSleeping": "GPU sleeping (D3cold)",
+  "igpuSleepLabel": "Let RTX sleep in Standard (iGPU for Hyprland)",
+  "hintIgpuSleep": "Writes AQ_DRM_DEVICES for your integrated GPU to ~/.config/uwsm/env.d/80-asus-power-igpu so Hyprland stops holding /dev/nvidia0 open and the RTX can enter D3cold (~0 W) in Standard mode.\n\nTakes effect at the next login. Turning this switch off deletes the file. Note: external monitors wired directly to the NVIDIA dGPU will not work while this is enabled.",
   "modeGpuDisplay": "Mode graphics & display",
   "keepCurrent": "Keep",
   "onLabel": "On",
