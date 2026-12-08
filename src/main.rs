@@ -596,6 +596,56 @@ pub(crate) fn full_system_uninstall(user_home: &str, stop_service: bool) -> Resu
     Ok(())
 }
 
+fn parse_semver(s: &str) -> (u32, u32, u32) {
+    let mut parts = s.trim().trim_start_matches('v').split('.');
+    let major = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn check_update() -> Result<serde_json::Value> {
+    let current = env!("CARGO_PKG_VERSION");
+    let url = command(
+        "/usr/bin/curl",
+        &[
+            "-fsSLI",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{url_effective}",
+            "https://github.com/basko23/asus-power-omarchy/releases/latest",
+        ],
+    )?;
+    let tag = url
+        .trim()
+        .rsplit("/releases/tag/")
+        .next()
+        .filter(|t| t.starts_with('v'))
+        .ok_or("Could not determine latest GitHub release.")?;
+    let latest = tag.trim_start_matches('v');
+    let update_available = parse_semver(latest) > parse_semver(current);
+    Ok(serde_json::json!({
+        "current": current,
+        "latest": latest,
+        "tag": tag,
+        "update_available": update_available
+    }))
+}
+
+fn update_plugin() -> Result<()> {
+    let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
+    if Path::new(launcher).is_file() {
+        Command::new(launcher)
+            .arg("curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/quick-install.sh | bash")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    } else {
+        Err("Run `curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/quick-install.sh | bash` in a terminal.".into())
+    }
+}
+
 fn json<T: Serialize>(value: T) -> Result<()> {
     println!(
         "{}",
@@ -607,6 +657,8 @@ fn json<T: Serialize>(value: T) -> Result<()> {
 fn run(args: &[&str]) -> Result<()> {
     match args {
         ["status"] => json(status()),
+        ["check-update"] => check_update().and_then(json),
+        ["update-plugin"] => update_plugin(),
         ["integrate", "enable"] => integration::set_enabled(true),
         ["integrate", "disable"] => integration::set_enabled(false),
         ["gpu"] => json(gpu()?),

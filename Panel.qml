@@ -61,6 +61,7 @@ Panel {
   property string auraZone: "1"
   property int purgeDuration: 20
   property int purgeRemaining: 0
+  property var updateInfo: null
 
   PersistentProperties {
     id: preferences
@@ -120,7 +121,7 @@ Panel {
     statusKey = key
     output = String(details || "").trim().slice(0, key === "fanInfo" ? 1400 : 360)
     failed = error
-    if ((key === "done" || key === "igpuRelogin") && !error) {
+    if ((key === "done" || key === "igpuRelogin" || key === "upToDate") && !error) {
       statusClearTimer.interval = key === "igpuRelogin" ? 9000 : 3500
       statusClearTimer.restart()
     } else {
@@ -219,7 +220,7 @@ Panel {
     id: statusClearTimer
     interval: 3500
     onTriggered: {
-      if ((root.statusKey === "done" || root.statusKey === "igpuRelogin") && !root.failed) {
+      if ((root.statusKey === "done" || root.statusKey === "igpuRelogin" || root.statusKey === "upToDate") && !root.failed) {
         root.statusKey = ""
         root.output = ""
       }
@@ -309,6 +310,15 @@ Panel {
         if (root.operation === "fan-purge") root.purgeRemaining = 0
         if (code !== 0) {
           root.show("error", true, errors.text)
+        } else if (root.operation === "check-update") {
+          try {
+            const info = JSON.parse(result.text.slice(0, 2000))
+            root.updateInfo = info
+            if (info.update_available === true) root.show("", false, "")
+            else root.show("upToDate", false, "v" + (info.current ?? ""))
+          } catch (_) {
+            root.show("statusError", true, "")
+          }
         } else if (root.operation === "gpu") {
           try {
             if (result.text.length > 6000) throw new Error()
@@ -503,6 +513,21 @@ Panel {
             }
             trailingControl: Component {
               PanelActionButton {
+                id: checkUpdateBtn
+                iconText: "󰚰"
+                tooltipText: root.t("checkUpdates")
+                focusable: true
+                bordered: true
+                enabled: !actions.running
+                onClicked: root.call(["check-update"], false)
+                HoverHandler {
+                  onHoveredChanged: {
+                    if (hovered) root.setHint(root.t("checkUpdates"), root.t("hintCheckUpdates"), checkUpdateBtn)
+                    else root.clearHint(checkUpdateBtn)
+                  }
+                }
+              }
+              PanelActionButton {
                 iconText: "󰑐"
                 tooltipText: root.t("refresh")
                 focusable: true
@@ -578,6 +603,28 @@ Panel {
                   focusable: true
                   enabled: !actions.running
                   onClicked: root.call(["system-install"], true)
+                }
+              ]
+            }
+
+            SectionCard {
+              width: parent.width
+              visible: root.updateInfo?.update_available === true
+              icon: "󰚰"
+              title: root.t("updateAvailableTitle").arg(root.updateInfo?.tag ?? "")
+              hint: root.t("hintCheckUpdates")
+              accentColor: Commons.Color.accent
+
+              headerRight: [
+                Button {
+                  text: root.t("installUpdateBtn")
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  selected: true
+                  focusable: true
+                  enabled: !actions.running
+                  onClicked: root.call(["update-plugin"], false)
                 }
               ]
             }
