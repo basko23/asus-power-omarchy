@@ -32,6 +32,7 @@ pub(crate) struct Laptop {
     gpu_mux: bool,
     igpu_only: bool,
     overdrive: Option<u32>,
+    adaptive_backlight: Option<u32>,
     dynamic_boost: Option<crate::Limit>,
     gpu_temp_target: Option<crate::Limit>,
     fast_ppt: Option<crate::Limit>,
@@ -70,6 +71,35 @@ pub(crate) fn charge_limit() -> Option<u32> {
 
 fn firmware_flag(name: &str) -> Option<u32> {
     read(Path::new(crate::ARMOURY).join(name).join("current_value"))
+}
+
+fn panel_power_savings_path() -> Option<PathBuf> {
+    let mut paths: Vec<PathBuf> = fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join("amdgpu/panel_power_savings"))
+        .filter(|path| path.is_file())
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .find(|p| p.to_string_lossy().contains("eDP"))
+        .cloned()
+        .or_else(|| paths.into_iter().next())
+}
+
+pub(crate) fn adaptive_backlight() -> Option<u32> {
+    read(panel_power_savings_path()?)
+}
+
+pub(crate) fn set_adaptive_backlight(level: u32) -> Result<()> {
+    if level > 4 {
+        return Err("Adaptive Backlight level must be 0–4.".into());
+    }
+    let path = panel_power_savings_path()
+        .ok_or("Adaptive Backlight (AMD ABM) is unavailable on this display.")?;
+    write_value(&path, level)
 }
 
 fn igpu_env_path() -> Option<PathBuf> {
@@ -342,6 +372,7 @@ pub(crate) fn status() -> Laptop {
         gpu_mux: !cardwire && !supergfx && firmware_flag("gpu_mux_mode").is_some(),
         igpu_only: igpu_env_path().is_some_and(|p| p.is_file()),
         overdrive: firmware_flag("panel_overdrive"),
+        adaptive_backlight: adaptive_backlight(),
         dynamic_boost: crate::armoury_limit("nv_dynamic_boost"),
         gpu_temp_target: crate::armoury_limit("nv_temp_target"),
         fast_ppt: crate::armoury_limit("ppt_pl3_fppt"),
@@ -876,6 +907,9 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
                 value,
             )
         }),
+        ["adaptive-backlight", value @ ("0" | "1" | "2" | "3" | "4")] => {
+            number(value).and_then(set_adaptive_backlight)
+        }
         _ => return None,
     };
     Some(result)

@@ -427,6 +427,22 @@ fn write_at(path: &Path, value: &str) -> Result<()> {
     fs::write(path, format!("{value}\n")).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+fn journal_indicates_dc_power_limits_unsupported(log: &str) -> bool {
+    log.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("dc power limits") && lower.contains("not supported")
+    })
+}
+
+fn powerd_dc_unsupported() -> bool {
+    command(
+        "/usr/bin/journalctl",
+        &["-b", "-u", "nvidia-powerd.service", "--no-pager", "-n", "40", "-q"],
+    )
+    .ok()
+    .is_some_and(|log| journal_indicates_dc_power_limits_unsupported(&log))
+}
+
 fn reattach() -> Result<()> {
     for _ in 0..5 {
         write_at(Path::new("/sys/bus/pci/rescan"), "1")?;
@@ -436,8 +452,12 @@ fn reattach() -> Result<()> {
         thread::sleep(Duration::from_secs(1));
     }
     let _ = command("/usr/bin/modprobe", &["nvidia_drm"]);
+    let on_battery = laptop::ac() == Some(false);
     for name in NVIDIA_SERVICES {
         if enabled(name) {
+            if name == "nvidia-powerd.service" && on_battery && powerd_dc_unsupported() {
+                continue;
+            }
             let _ = service(name, "start");
         }
     }
@@ -737,11 +757,13 @@ fn select_engine(engine: Engine) -> Result<()> {
 pub(crate) fn watch() {
     let mut last = None;
     let mut deadline = Instant::now();
+    let mut powerd_dc_unsupported_cache: Option<bool> = None;
+    let mut powerd_paused_on_battery = false;
     while !crate::daemon::stopping() {
+        let ac = laptop::ac();
         if let Ok(config) = load()
             && let Some(target) = config.target
         {
-            let ac = laptop::ac();
             let current = (config.engine, target, ac);
             if Some(current) != last || Instant::now() >= deadline {
                 if let Ok(_guard) = crate::modes::lock()
@@ -763,6 +785,33 @@ pub(crate) fn watch() {
                         && !error.starts_with("GPU in use:")
                     {
                         eprintln!("GPU mode: {error}");
+                    }
+                    let final_mode = configured_mode(engine);
+                    if final_mode != Mode::Eco && enabled("nvidia-powerd.service") {
+                        if ac == Some(false) {
+                            if active("nvidia-powerd.service") {
+                                let unsupported = match powerd_dc_unsupported_cache {
+                                    Some(true) => true,
+                                    _ => {
+                                        let detected = powerd_dc_unsupported();
+                                        if detected {
+                                            powerd_dc_unsupported_cache = Some(true);
+                                        }
+                                        detected
+                                    }
+                                };
+                                if unsupported && service("nvidia-powerd.service", "stop").is_ok() {
+                                    powerd_paused_on_battery = true;
+                                }
+                            }
+                        } else if ac == Some(true) && powerd_paused_on_battery {
+                            if !active("nvidia-powerd.service") {
+                                let _ = service("nvidia-powerd.service", "start");
+                            }
+                            powerd_paused_on_battery = false;
+                        }
+                    } else if final_mode == Mode::Eco {
+                        powerd_paused_on_battery = false;
                     }
                 }
                 last = Some(current);
@@ -799,5 +848,15 @@ mod tests {
         assert!(nested_mode(&json!([[0, 1, 3]]), 3, "smart"));
         assert!(nested_mode(&json!(["Integrated", "Smart"]), 3, "smart"));
         assert!(!nested_mode(&json!([[0, 1, 2]]), 3, "smart"));
+    }
+
+    #[test]
+    fn detects_nvidia_powerd_dc_power_limits_unsupported() {
+        let log = "nvidia-powerd[63651]: DBus Connection is established\n\
+                   nvidia-powerd[63651]: ERROR! DC power limits table is not supported\n";
+        assert!(journal_indicates_dc_power_limits_unsupported(log));
+        assert!(!journal_indicates_dc_power_limits_unsupported(
+            "nvidia-powerd[123]: DBus Connection is established\n"
+        ));
     }
 }

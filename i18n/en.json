@@ -250,5 +250,19 @@
   "updateAvailableTitle": "Update available: %1",
   "installUpdateBtn": "Install update",
   "hintCheckUpdates": "Checks GitHub Releases for a newer version of ASUS Power. Installing an update atomically updates the QML plugin, prebuilt binary (with SHA-256 verification), and system helper together.",
-  "hintPolkit": "Installs a Polkit policy and rule for active local wheel users so the panel stops asking for your password on every click. Requires one password confirmation."
+  "hintPolkit": "Installs a Polkit policy and rule for active local wheel users so the panel stops asking for your password on every click. Requires one password confirmation.",
+  "adaptiveBacklight": "Adaptive Backlight",
+  "hintAdaptiveBacklight": "AMD Adaptive Backlight Management (ABM) for the built-in laptop display. Hardware dims the LED backlight and compensates contrast to save 0.5–1.5 W with zero CPU load.\n• Off (0) — accurate colors\n• 1–2 — mild/moderate savings (recommended on battery)\n• 3–4 — aggressive savings (noticeable contrast shift)",
+  "abmMin": "1 · Min",
+  "abmModerate": "2 · Moderate",
+  "abmHigh": "3 · High",
+  "abmMax": "4 · Max",
+  "powerBreakdownTitle": "Power Breakdown",
+  "powerTotal": "Total draw",
+  "powerApu": "CPU / APU",
+  "powerDgpu": "Discrete GPU",
+  "powerOther": "Other (display, USB, RAM, VRM)",
+  "powerDisplay": "Built-in display",
+  "powerKbd": "Keyboard backlight",
+  "powerUsb": "Active USB"
 }

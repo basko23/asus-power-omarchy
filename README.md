@@ -11,7 +11,7 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ## Install / Update / Uninstall
 
-### Install (`v1.0.9`)
+### Install (`v1.0.10`)
 
 Copy the 40-character verified commit SHA from the [Omarchy Plugin Marketplace](https://omarchyplugins.com/) listing (or the [latest GitHub Release](https://github.com/basko23/asus-power-omarchy/releases/latest)) and replace `COMMIT_SHA`:
 
@@ -51,9 +51,11 @@ cd asus-power-omarchy && ./install.sh uninstall
 
 ### Performance Modes & Power Tuning
 - **4 Built-in System Modes (read-only):**
-  - **`Extra Silent`** (`󰖔`) — ultra-low-power mode: ASUS `quiet` profile (0 RPM at idle), `powersave` governor + `balance_power` EPP (race-to-idle tuned from real `BAT0` wattage benchmarks), GPU `Eco` (iGPU only), 60 Hz display refresh, and Overdrive off.
+  - **`Extra Silent`** (`󰖔`) — ultra-low-power mode: ASUS `quiet` profile (0 RPM at idle), `powersave` governor + `balance_power` EPP (race-to-idle tuned from real `BAT0` wattage benchmarks), GPU `Eco` (iGPU only), 60 Hz display refresh, Overdrive off, and AMD Adaptive Backlight level `2`.
   - **`Silent`** (`󰌪`), **`Balanced`** (`󰾅`), **`Turbo`** (``) — 1:1 stock ASUS ACPI `platform_profile` modes (`quiet`, `balanced`, `performance`) without software overrides.
-- **Unlimited Custom Modes (up to 16):** clone any mode, pick a custom Nerd Font icon, and bind per-mode CPU Boost/EPP, Governor, CPU frequency ceiling, SMU thermal target (75–95 °C), separate AC/Battery PPT wattage limits (`SPL`, `SPPT`, `FPPT`, `APU`, `Platform`), RTX clock cap, PCIe ASPM policy, GPU mode, display refresh rate, and Panel Overdrive.
+- **Unlimited Custom Modes (up to 16):** clone any mode, pick a custom Nerd Font icon, and bind per-mode CPU Boost/EPP, Governor, CPU frequency ceiling (with bounded readback and atomic multi-policy rollback), SMU thermal target (75–95 °C), separate AC/Battery PPT wattage limits (`SPL`, `SPPT`, `FPPT`, `APU`, `Platform`), RTX clock cap, PCIe ASPM policy, GPU mode, display refresh rate, Panel Overdrive, and AMD Adaptive Backlight (ABM).
+- **Live Power Breakdown Tooltip:** hover the Battery / AC telemetry tile to see live CPU/APU wattage, dGPU draw/sleep state, remaining platform draw, display brightness & ABM level, keyboard backlight, and active USB peripherals.
+- **AMD Adaptive Backlight (ABM):** dedicated `Off / 1 / 2 / 3 / 4` control in Overview and Mode Editor for built-in AMD eDP displays (`panel_power_savings`).
 - **AC / Battery Auto-Switch:** automatically switches between your chosen plugged-in and battery modes when power changes.
 - **Compact Icons Mode:** toggle "Icons only" to show compact mode icons in the panel and display the active mode icon directly on the Omarchy top bar button.
 
@@ -66,7 +68,7 @@ cd asus-power-omarchy && ./install.sh uninstall
 - One-click switching between **Eco**, **Standard**, **Optimized**, **Smart** (Cardwire), and **Ultimate** (MUX laptops).
 - **Cardwire Smart App Allowlist:** choose which apps may wake the NVIDIA RTX GPU while everything else stays on the iGPU at 0 W.
 - **RTX Sleep in Standard (`AQ_DRM_DEVICES` + Mesa EGL):** one-click toggle writing `~/.config/uwsm/env.d/80-asus-power-igpu`, which dynamically resolves the stable iGPU PCI path at login to a colon-free `/dev/dri/cardN` node and selects `50_mesa.json` for EGL so Hyprland stops waking `/dev/nvidia0` and the RTX enters `D3cold` (`0 W`) in Standard mode while Vulkan/Proton games still see it.
-- **Zero-Wake Telemetry:** NVIDIA telemetry is only queried when PCIe runtime status is `active`, never waking a sleeping dGPU.
+- **Zero-Wake Telemetry & Smart Battery Guard:** NVIDIA telemetry is only queried when PCIe runtime status is `active`, never waking a sleeping dGPU. In `Standard` mode on battery, `nvidia-powerd.service` is automatically paused on laptops whose firmware reports unsupported DC power limits (and resumed on AC), while laptops with DC Dynamic Boost support remain untouched.
 
 ### Keyboard, Aura RGB & Special Keys
 - **Brightness (`Off / 1 / 2 / 3`)**, static/dynamic Aura effects (`static`, `breathe`, `rainbow`, `pulse`, etc.) via `asusd` or direct USB HID (`0x5D`) fallback, and 4-zone color control.

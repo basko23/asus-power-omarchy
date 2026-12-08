@@ -57,6 +57,7 @@ pub(crate) struct Mode {
     pub(crate) gpu_mode: Option<String>,
     pub(crate) display_refresh: Option<String>,
     pub(crate) display_overdrive: Option<bool>,
+    pub(crate) display_abm: Option<u8>,
     pub(crate) pcie_aspm: Option<String>,
 }
 
@@ -149,6 +150,9 @@ impl Mode {
         if self.display_refresh.as_deref().is_some_and(|r| !matches!(r, "low" | "high" | "auto")) {
             return Err("Invalid mode display refresh setting.".into());
         }
+        if self.display_abm.is_some_and(|level| level > 4) {
+            return Err("Adaptive Backlight level must be 0–4.".into());
+        }
         if self.pcie_aspm.as_deref().is_some_and(|p| {
             !matches!(p, "default" | "performance" | "powersave" | "powersupersave")
         }) {
@@ -224,6 +228,7 @@ fn extra_silent_mode() -> Mode {
         gpu_mode: Some("eco".into()),
         display_refresh: Some("low".into()),
         display_overdrive: Some(false),
+        display_abm: Some(2),
         ..Mode::default()
     }
 }
@@ -674,6 +679,9 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     if let Some(overdrive) = mode.display_overdrive {
         let _ = crate::laptop::run(&["overdrive", if overdrive { "1" } else { "0" }]);
     }
+    if let Some(abm) = mode.display_abm {
+        let _ = crate::laptop::set_adaptive_backlight(u32::from(abm));
+    }
     if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
         if let Some(mhz) = mode.gpu_clock_max {
             let _ = crate::command(
@@ -692,9 +700,9 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     // Apply CPU frequency ceiling after policy() because toggling boost on amd_pstate_epp
     // resets scaling_max_freq back to cpuinfo_max_freq.
     if let Some(mhz) = mode.cpu_freq_mhz {
-        let _ = crate::set_frequency(mhz);
-    } else if let Some(limit) = crate::frequency_limits(&crate::policies()) {
-        let _ = crate::set_frequency(limit.max / 1000);
+        crate::set_frequency(mhz)?;
+    } else {
+        crate::reset_frequency()?;
     }
     let aspm_path = Path::new("/sys/module/pcie_aspm/parameters/policy");
     if aspm_path.exists() {
@@ -715,6 +723,7 @@ struct Baseline {
     cpu_max_freq_mhz: Option<u32>,
     pcie_aspm: Option<String>,
     overdrive: Option<u32>,
+    adaptive_backlight: Option<u32>,
     charge_limit: Option<u32>,
     user_home: Option<String>,
     installed_deps: Vec<String>,
@@ -786,6 +795,7 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
         cpu_max_freq_mhz: crate::frequency_limits(&crate::policies()).map(|l| l.current / 1000),
         pcie_aspm: current_aspm(),
         overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_od/current_value")),
+        adaptive_backlight: laptop::adaptive_backlight(),
         charge_limit: laptop::charge_limit(),
         user_home: detect_user_home(),
         installed_deps: Vec::new(),
@@ -867,6 +877,9 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
     // 5. Restore Panel Overdrive and battery charge limit if captured
     if let Some(od) = baseline.overdrive {
         let _ = crate::laptop::run(&["overdrive", if od != 0 { "1" } else { "0" }]);
+    }
+    if let Some(abm) = baseline.adaptive_backlight {
+        let _ = crate::laptop::set_adaptive_backlight(abm);
     }
     if let Some(limit) = baseline.charge_limit {
         for bat in laptop::power_supply("Battery") {

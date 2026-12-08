@@ -129,6 +129,42 @@ Panel {
       statusClearTimer.stop()
     }
   }
+  function batteryHintBody() {
+    const lines = []
+    const pb = root.hardwareState.power_breakdown ?? {}
+    const total = root.hardwareState.total_power_w
+    if (total != null) {
+      lines.push("• " + root.t("powerTotal") + ": " + root.reading(total, 1) + " W")
+    }
+    if (pb.apu_w != null) {
+      lines.push("• " + root.t("powerApu") + ": " + root.reading(pb.apu_w, 1) + " W")
+    }
+    const rt = root.hardwareState.gpu_state?.runtime
+    if (rt === "active" && pb.dgpu_w != null) {
+      lines.push("• " + root.t("powerDgpu") + ": " + root.reading(pb.dgpu_w, 1) + " W")
+    } else {
+      const stateTag = rt === "suspended" ? "D3" : "Eco"
+      lines.push("• " + root.t("powerDgpu") + ": 0 W (" + stateTag + ")")
+    }
+    if (pb.other_w != null) {
+      lines.push("• " + root.t("powerOther") + ": ~" + root.reading(pb.other_w, 1) + " W")
+    }
+    if (pb.screen_brightness_pct != null) {
+      const abm = root.hw.adaptive_backlight
+      const abmPart = abm != null ? (" · ABM " + (abm === 0 ? root.t("off") : String(abm))) : ""
+      lines.push("• " + root.t("powerDisplay") + ": " + root.reading(pb.screen_brightness_pct) + "%" + abmPart)
+    }
+    if (root.hw.keyboard != null) {
+      const kbdText = root.hw.keyboard === 0 ? root.t("off") : (root.reading(root.hw.keyboard) + "/3")
+      lines.push("• " + root.t("powerKbd") + ": " + kbdText)
+    }
+    const usb = pb.active_usb ?? []
+    if (usb.length > 0) {
+      lines.push("• " + root.t("powerUsb") + ": " + usb.join(", "))
+    }
+    return lines.join("\n")
+  }
+
   function refreshTelemetry() {
     if (!statusRead.running) statusRead.running = true
   }
@@ -835,6 +871,7 @@ Panel {
                   accentValue: (root.hardwareState.gpu_live?.temperature ?? 0) >= 80
                 }
                 MetricTile {
+                  id: batteryTile
                   label: root.hw.ac === false ? root.t("battery") : root.t("ac")
                   tone: root.hw.ac === false
                     ? ((root.hw.battery ?? 100) <= 20 ? Commons.Color.urgent : Commons.Color.warning)
@@ -843,6 +880,17 @@ Panel {
                   value: root.hardwareState.total_power_w != null ? root.reading(root.hardwareState.total_power_w, 1) + " W" : "—"
                   subtext: root.activeModeName
                   accentValue: false
+
+                  HoverHandler {
+                    onHoveredChanged: {
+                      if (hovered) {
+                        const body = root.batteryHintBody()
+                        if (body !== "") root.setHint(root.t("powerBreakdownTitle"), body, batteryTile)
+                      } else {
+                        root.clearHint(batteryTile)
+                      }
+                    }
+                  }
                 }
               }
 
@@ -1201,6 +1249,76 @@ Panel {
                     }
                   }
                 }
+              }
+
+              SectionCard {
+                width: parent.width
+                visible: root.hw.adaptive_backlight != null
+                icon: "󰃠"
+                title: root.t("adaptiveBacklight")
+                hint: root.t("hintAdaptiveBacklight")
+                accentColor: (root.hw.adaptive_backlight ?? 0) > 0 ? Commons.Color.accent : Commons.Color.muted
+
+                headerRight: [
+                  Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: abmPills.implicitWidth + Style.space(6)
+                    implicitHeight: Style.space(24)
+                    radius: Style.cornerRadius
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                    Row {
+                      id: abmPills
+                      anchors.centerIn: parent
+                      spacing: Style.space(3)
+
+                      Repeater {
+                        model: [
+                          { value: "0", label: root.t("off") },
+                          { value: "1", label: "1" },
+                          { value: "2", label: "2" },
+                          { value: "3", label: "3" },
+                          { value: "4", label: "4" }
+                        ]
+                        delegate: Rectangle {
+                          required property var modelData
+                          required property int index
+                          readonly property bool active: (root.hw.adaptive_backlight ?? -1) === index
+                          implicitWidth: Math.max(Style.space(22), abmPillText.implicitWidth + Style.space(8))
+                          implicitHeight: Style.space(18)
+                          radius: Math.max(0, Style.cornerRadius - 2)
+                          color: active
+                            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                            : (abmPillMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : "transparent")
+                          border.width: active ? 1 : 0
+                          border.color: Commons.Color.accent
+
+                          Text {
+                            id: abmPillText
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            textFormat: Text.PlainText
+                            color: active ? Commons.Color.accent : Commons.Color.popups.text
+                            opacity: active ? 1.0 : 0.72
+                            font.family: Style.font.family
+                            font.pixelSize: Style.font.caption
+                            font.bold: active
+                          }
+                          MouseArea {
+                            id: abmPillMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: root.writable
+                            cursorShape: root.writable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: if (!active) root.call(["adaptive-backlight", modelData.value], true)
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
               }
 
               SectionCard {

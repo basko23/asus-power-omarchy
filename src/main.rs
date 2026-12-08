@@ -60,6 +60,7 @@ struct Status {
     cpu_temp: Option<f64>,
     cpu_load: Option<f64>,
     total_power_w: Option<f64>,
+    power_breakdown: PowerBreakdown,
     boost: Option<bool>,
     governor: Option<String>,
     governors: Vec<String>,
@@ -84,6 +85,15 @@ struct Status {
     aura_profiles: Vec<profiles::KeyboardProfile>,
     active_aura_profile: Option<String>,
     keys: keys::KeyConfig,
+}
+
+#[derive(Serialize)]
+struct PowerBreakdown {
+    apu_w: Option<f64>,
+    dgpu_w: Option<f64>,
+    other_w: Option<f64>,
+    screen_brightness_pct: Option<u32>,
+    active_usb: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -150,12 +160,40 @@ fn frequency_limits(paths: &[PathBuf]) -> Option<Limit> {
     (limit.min <= limit.max).then_some(limit)
 }
 
+const FREQ_READBACK_TOLERANCE_KHZ: u32 = 100_000;
+
+fn frequency_readback_ok(
+    target_khz: u32,
+    actual_khz: u32,
+    p_min: u32,
+    p_max: u32,
+    boost_enabled: Option<bool>,
+) -> bool {
+    if actual_khz < p_min || actual_khz > p_max {
+        return false;
+    }
+    if boost_enabled == Some(false) {
+        // With CPU boost disabled, the driver may clamp scaling_max_freq to the
+        // non-boost base clock, which still satisfies a higher requested ceiling.
+        actual_khz <= target_khz.saturating_add(FREQ_READBACK_TOLERANCE_KHZ)
+    } else {
+        actual_khz.abs_diff(target_khz) <= FREQ_READBACK_TOLERANCE_KHZ
+    }
+}
+
+fn rollback_frequencies(applied: &[(PathBuf, u32)]) {
+    for (path, old) in applied.iter().rev() {
+        let _ = fs::write(path, format!("{old}\n"));
+    }
+}
+
 fn set_frequency(mhz: u32) -> Result<()> {
     let paths = policies();
     let limits = frequency_limits(&paths).ok_or("CPU frequency controls are unavailable.")?;
     let khz = mhz.checked_mul(1000).ok_or("Invalid frequency.")?;
     // The driver can report 3201000 kHz (3201 MHz) as its firmware ceiling.
     limits.check(khz)?;
+    let boost_enabled = read::<u32>(BOOST).map(|v| v != 0);
     let previous = paths
         .iter()
         .map(|path| {
@@ -168,12 +206,34 @@ fn set_frequency(mhz: u32) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
 
-    for (path, _, p_min, p_max) in &previous {
+    let mut applied: Vec<(PathBuf, u32)> = Vec::with_capacity(previous.len());
+    for (path, old, p_min, p_max) in &previous {
         let target = khz.clamp(*p_min, *p_max);
-        fs::write(path, format!("{target}\n"))
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if let Err(error) = fs::write(path, format!("{target}\n")) {
+            rollback_frequencies(&applied);
+            return Err(format!("{}: {error}", path.display()));
+        }
+        applied.push((path.clone(), *old));
+        let actual = read::<u32>(path);
+        if !actual.is_some_and(|v| frequency_readback_ok(target, v, *p_min, *p_max, boost_enabled))
+        {
+            rollback_frequencies(&applied);
+            return Err(format!(
+                "{} did not retain the requested frequency limit ({} MHz).",
+                path.display(),
+                target / 1000
+            ));
+        }
     }
     Ok(())
+}
+
+fn reset_frequency() -> Result<()> {
+    let paths = policies();
+    let Some(limits) = frequency_limits(&paths) else {
+        return Ok(());
+    };
+    set_frequency(limits.max / 1000)
 }
 
 fn cpu_setting(name: &str) -> Option<String> {
@@ -356,13 +416,91 @@ fn command(program: &str, args: &[&str]) -> Result<String> {
     Err(message.chars().take(350).collect())
 }
 
+fn screen_brightness_pct() -> Option<u32> {
+    let mut entries: Vec<PathBuf> = fs::read_dir("/sys/class/backlight")
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort();
+    entries.into_iter().find_map(|path| {
+        let cur = read::<u64>(path.join("brightness"))?;
+        let max = read::<u64>(path.join("max_brightness"))?;
+        (max > 0).then(|| (((cur.saturating_mul(100)) + max / 2) / max).min(100) as u32)
+    })
+}
+
+fn active_usb_devices() -> Vec<String> {
+    let mut names = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/bus/usb/devices") else {
+        return names;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if fname.starts_with("usb") || fname.contains(':') {
+            continue;
+        }
+        if read::<String>(path.join("bDeviceClass")).as_deref() == Some("09") {
+            continue;
+        }
+        if read::<String>(path.join("power/runtime_status")).as_deref() != Some("active") {
+            continue;
+        }
+        let Some(product) = read::<String>(path.join("product")) else {
+            continue;
+        };
+        let label = product.trim();
+        if label.is_empty() || label.contains("Host Controller") || label.contains("Root Hub") {
+            continue;
+        }
+        let short: String = label.chars().take(32).collect();
+        if !names.contains(&short) {
+            names.push(short);
+            if names.len() >= 4 {
+                break;
+            }
+        }
+    }
+    names
+}
+
+fn power_breakdown(total_w: Option<f64>, gpu_live: Option<&Gpu>, gpu_active: bool) -> PowerBreakdown {
+    let apu_w = ["amdgpu", "i915", "xe"].into_iter().find_map(hwmon_power_w);
+    let dgpu_w = if gpu_active {
+        gpu_live.and_then(|g| g.power)
+    } else {
+        Some(0.0)
+    };
+    let other_w = match (total_w, apu_w) {
+        (Some(total), Some(apu)) => {
+            let diff = total - apu - dgpu_w.unwrap_or(0.0);
+            (diff > 0.2).then_some(diff)
+        }
+        _ => None,
+    };
+    PowerBreakdown {
+        apu_w,
+        dgpu_w,
+        other_w,
+        screen_brightness_pct: screen_brightness_pct(),
+        active_usb: active_usb_devices(),
+    }
+}
+
 fn status() -> Status {
     let gpu_state = gpu_modes::status();
-    let gpu_live = if gpu_state["runtime"].as_str() == Some("active") {
+    let gpu_active = gpu_state["runtime"].as_str() == Some("active");
+    let gpu_live = if gpu_active {
         gpu().ok()
     } else {
         None
     };
+    let total_w = total_power_w(gpu_live.as_ref());
+    let breakdown = power_breakdown(total_w, gpu_live.as_ref(), gpu_active);
     Status {
         frequency: frequency_limits(&policies()),
         frequency_requires_root: policies().iter().any(|path| {
@@ -373,7 +511,8 @@ fn status() -> Status {
         }),
         cpu_temp: cpu_temperature(),
         cpu_load: cpu_load(),
-        total_power_w: total_power_w(gpu_live.as_ref()),
+        total_power_w: total_w,
+        power_breakdown: breakdown,
         boost: read::<u32>(BOOST).map(|value| value == 1),
         governor: cpu_setting("scaling_governor"),
         governors: cpu_options("scaling_available_governors"),
@@ -760,5 +899,22 @@ mod tests {
         assert_eq!(watts("[N/A]"), None);
         assert_eq!(watts("NaN"), None);
         assert_eq!(watts("80.00"), Some(80));
+    }
+
+    #[test]
+    fn bounded_frequency_readback_accepts_cppc_rounding_and_rejects_ignored_writes() {
+        let min = 403_488;
+        let max = 4_465_261;
+        // Exact match and minor CPPC rounding within tolerance succeed.
+        assert!(frequency_readback_ok(3_000_000, 3_000_000, min, max, Some(true)));
+        assert!(frequency_readback_ok(3_000_000, 3_012_000, min, max, Some(true)));
+        // Rejected write (driver kept old 4.46 GHz limit when 2.5 GHz was requested) fails.
+        assert!(!frequency_readback_ok(2_500_000, 4_465_000, min, max, Some(true)));
+        // Out-of-bounds readback always fails.
+        assert!(!frequency_readback_ok(3_000_000, 200_000, min, max, Some(true)));
+        // With boost disabled, driver clamping a higher ceiling to base clock (3.3 GHz) is allowed,
+        // while exceeding the requested ceiling (2.5 GHz) still fails.
+        assert!(frequency_readback_ok(4_465_000, 3_301_000, min, max, Some(false)));
+        assert!(!frequency_readback_ok(2_500_000, 3_301_000, min, max, Some(false)));
     }
 }

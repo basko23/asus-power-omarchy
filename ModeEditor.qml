@@ -738,5 +738,38 @@ Column {
         }
       }
     }
+
+    RowLayout {
+      visible: root.hardware?.laptop?.adaptive_backlight != null
+      width: parent.width
+      spacing: Style.spacing.xs
+
+      Dropdown {
+        id: modeAbmDrop
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        rowHeight: Style.space(28)
+        popupRowHeight: Style.space(26)
+        label: root.t("adaptiveBacklight")
+        enabled: root.editable
+        opacity: enabled ? 1 : 0.55
+        value: root.mode.display_abm != null ? String(root.mode.display_abm) : ""
+        options: [
+          { value: "", label: root.t("keepCurrent") },
+          { value: "0", label: root.t("off") },
+          { value: "1", label: root.t("abmMin") },
+          { value: "2", label: root.t("abmModerate") },
+          { value: "3", label: root.t("abmHigh") },
+          { value: "4", label: root.t("abmMax") }
+        ]
+        onChanged: choice => root.stage("display_abm", choice === "" ? null : Number(choice))
+        HoverHandler {
+          onHoveredChanged: {
+            if (hovered) root.showHint(root.t("adaptiveBacklight"), root.t("hintAdaptiveBacklight"), modeAbmDrop)
+            else root.hideHint(modeAbmDrop)
+          }
+        }
+      }
+    }
   }
 }
