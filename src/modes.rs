@@ -717,6 +717,35 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     Ok(())
 }
 
+fn restore_defaults() -> Result<()> {
+    let _guard = lock()?;
+    // 1. Restore balanced ASUS platform profile (firmware restores default EC power & fan profiles)
+    if crate::command("/usr/bin/powerprofilesctl", &["set", "balanced"]).is_err()
+        && Path::new(laptop::PLATFORM).exists()
+    {
+        let _ = fs::write(laptop::PLATFORM, "balanced\n");
+    }
+    // 2. Hand all fans back to ASUS firmware automatic control (pwm_enable = 2)
+    for fan in FANS {
+        let _ = write_fan(fan, None);
+    }
+    // 3. Re-enable CPU boost, default governor, balanced EPP, and full stock frequency ceiling
+    let _ = policy("default", true, "balance_performance");
+    if let Some(limit) = crate::frequency_limits(&crate::policies()) {
+        let _ = crate::set_frequency(limit.max / 1000);
+    }
+    // 4. Restore PCIe ASPM policy to BIOS default
+    let aspm_path = Path::new("/sys/module/pcie_aspm/parameters/policy");
+    if aspm_path.exists() {
+        let _ = fs::write(aspm_path, "default\n");
+    }
+    // 5. Reset NVIDIA GPU clock lock if active
+    if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
+        let _ = crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]);
+    }
+    Ok(())
+}
+
 fn fan_purge(value: &str) -> Result<()> {
     let secs: u64 = value
         .parse()
@@ -780,6 +809,7 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
         ["mode-get", value] => id(value)
             .and_then(|id| mode_detail(&load()?.unwrap_or_else(initial), id))
             .and_then(json),
+        ["restore-defaults"] => restore_defaults(),
         ["fan-purge", value] => fan_purge(value),
         ["mode-factory", value] | ["mode-factory", value, "firmware"] => id(value).and_then(|id| {
             let _guard = if args.len() == 3 {

@@ -102,13 +102,13 @@ cd asus-power-omarchy
 omarchy-restart-shell
 ```
 
-### Disable / Uninstall
+### Complete Uninstall (Restores Stock Hardware State)
 
 ```bash
-./install.sh disable
-rm -rf ~/.config/omarchy/plugins/io.github.basko23.asus-power ~/.local/bin/asus-power-omarchy
-omarchy-restart-shell
+~/.local/share/asus-power-omarchy/install.sh uninstall
 ```
+
+> `uninstall` restores the stock `balanced` ASUS profile, hands fans back to firmware auto control, re-enables CPU Boost & stock frequency limits, resets PCIe ASPM to `default`, removes `AQ_DRM_DEVICES`, removes the daemon, Polkit rules, `/var/lib/asus-power-omarchy`, and plugin files, restores your original Omarchy bar widgets, and restarts `omarchy-shell`.
 
 ## License
 

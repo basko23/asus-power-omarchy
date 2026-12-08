@@ -27,13 +27,39 @@ case "${1:-user}" in
     sudo systemctl enable --now asus-power-omarchy.service
     ;;
   disable)
+    if [ -x /usr/local/bin/asus-power-omarchy ]; then
+      sudo /usr/local/bin/asus-power-omarchy restore-defaults || true
+    fi
     if systemctl is-active --quiet asus-power-omarchy.service || systemctl is-enabled --quiet asus-power-omarchy.service; then
       sudo systemctl disable --now asus-power-omarchy.service
     fi
-    "$local_bin" integrate disable
+    rm -f "$HOME/.config/uwsm/env.d/80-asus-power-igpu"
+    "$local_bin" integrate disable || true
+    ;;
+  uninstall)
+    if [ -x /usr/local/bin/asus-power-omarchy ]; then
+      sudo /usr/local/bin/asus-power-omarchy restore-defaults || true
+    fi
+    if systemctl is-active --quiet asus-power-omarchy.service || systemctl is-enabled --quiet asus-power-omarchy.service; then
+      sudo systemctl disable --now asus-power-omarchy.service
+    fi
+    if [ -x "$local_bin" ]; then
+      "$local_bin" integrate disable || true
+    fi
+    sudo rm -f /etc/systemd/system/asus-power-omarchy.service \
+      /usr/local/bin/asus-power-omarchy \
+      /usr/share/polkit-1/actions/io.github.basko23.asus-power.policy \
+      /etc/polkit-1/rules.d/50-asus-power-omarchy.rules
+    sudo rm -rf /var/lib/asus-power-omarchy
+    sudo systemctl daemon-reload
+    rm -rf "$plugin" "$local_bin" "$HOME/.config/uwsm/env.d/80-asus-power-igpu" \
+      "${XDG_RUNTIME_DIR:-/tmp}/asus-power-aura-caps.json"
+    if command -v omarchy-restart-shell >/dev/null 2>&1; then
+      omarchy-restart-shell >/dev/null 2>&1 || true
+    fi
     ;;
   *)
-    printf 'Usage: %s [user|system|disable]\n' "$0" >&2
+    printf 'Usage: %s [user|system|disable|uninstall]\n' "$0" >&2
     exit 2
     ;;
 esac
