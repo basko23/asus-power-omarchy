@@ -21,19 +21,11 @@ curl -fsSL https://raw.githubusercontent.com/basko23/asus-power-omarchy/main/qui
 
 ---
 
-## Screenshots
+## Preview
 
-### Live Omarchy Theme Integration (`Tokyo Night` · `Catppuccin Latte` · `Gruvbox` · `Nord`)
+Live Omarchy theme integration (`Tokyo Night` · `Catppuccin Latte` · `Gruvbox` · `Nord`):
 
-![Themes Showcase](docs/screenshots/themes.png)
-
-| Overview | Fans & Dust Purge |
-| :---: | :---: |
-| ![Overview](docs/screenshots/overview.png) | ![Fans](docs/screenshots/fans.png) |
-
-| Power & Modes | Keyboard & Aura RGB |
-| :---: | :---: |
-| ![Power](docs/screenshots/power.png) | ![Keyboard](docs/screenshots/keyboard.png) |
+![ASUS Power Themes Showcase](docs/screenshots/themes.png)
 
 ---
 
@@ -106,13 +98,15 @@ cd asus-power-omarchy
 omarchy-restart-shell
 ```
 
-### Complete Uninstall (Restores Stock Hardware State)
+### Complete Uninstall (Restores Pre-Install State Automatically)
+
+Remove the plugin either through **Omarchy Plugin Settings** (`omarchy plugin remove io.github.basko23.asus-power`) or directly via:
 
 ```bash
 ~/.local/share/asus-power-omarchy/install.sh uninstall
 ```
 
-> `uninstall` restores the exact hardware state captured before installation (saved in `/var/lib/asus-power-omarchy/baseline.json`: platform/power profile, CPU governor, Boost, EPP, frequency ceiling, PCIe ASPM, Overdrive, and automatic firmware fan control), removes any optional packages (`asusctl`, `cardwire`, `supergfxctl`) that were installed by the plugin itself (leaving pre-existing packages untouched), removes `AQ_DRM_DEVICES`, the daemon, Polkit rules, `/var/lib/asus-power-omarchy`, the plugin, and the downloaded `~/.local/share/asus-power-omarchy` checkout, restores your original Omarchy bar widgets, and restarts `omarchy-shell`.
+> In both cases, ASUS Power restores the exact hardware state captured before installation (`/var/lib/asus-power-omarchy/baseline.json`: power/platform profile, CPU governor, Boost, EPP, frequency ceiling, PCIe ASPM, Overdrive, and automatic firmware fan control), removes any optional packages (`asusctl`, `cardwire`, `supergfxctl`) that were installed by the plugin itself (leaving pre-existing packages untouched), and cleans up the systemd daemon, Polkit rules, `/var/lib/asus-power-omarchy`, `AQ_DRM_DEVICES`, and `~/.local/share/asus-power-omarchy`. When removed via Omarchy settings, the background daemon detects the removal within 15 seconds, performs the full restore & cleanup, and exits cleanly.
 
 ## License
 
