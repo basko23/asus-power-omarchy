@@ -11,7 +11,7 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ## Install / Update / Uninstall
 
-### Install (`v1.0.7`)
+### Install (`v1.0.8`)
 
 Copy the 40-character verified commit SHA from the [Omarchy Plugin Marketplace](https://omarchyplugins.com/) listing (or the [latest GitHub Release](https://github.com/basko23/asus-power-omarchy/releases/latest)) and replace `COMMIT_SHA`:
 
@@ -51,7 +51,7 @@ Live Omarchy theme integration (`Tokyo Night` · `Catppuccin Latte` · `Gruvbox`
 
 ### Performance Modes & Power Tuning
 - **4 Built-in System Modes (read-only):**
-  - **`Extra Silent`** (`󰖔`) — ultra-low-power mode: ASUS `quiet` profile, CPU Boost off, 1800 MHz ceiling, 75 °C SMU target, minimum firmware PPT, GPU `Eco` (iGPU only), 60 Hz display refresh, Overdrive off, and `PCIe ASPM = powersupersave`.
+  - **`Extra Silent`** (`󰖔`) — ultra-low-power mode: ASUS `quiet` profile (0 RPM at idle), CPU Boost off, `powersave` governor + `power` EPP, GPU `Eco` (iGPU only), 60 Hz display refresh, and Overdrive off (benchmark-tuned for minimum idle and workload energy).
   - **`Silent`** (`󰌪`), **`Balanced`** (`󰾅`), **`Turbo`** (``) — 1:1 stock ASUS ACPI `platform_profile` modes (`quiet`, `balanced`, `performance`) without software overrides.
 - **Unlimited Custom Modes (up to 16):** clone any mode, pick a custom Nerd Font icon, and bind per-mode CPU Boost/EPP, Governor, CPU frequency ceiling, SMU thermal target (75–95 °C), separate AC/Battery PPT wattage limits (`SPL`, `SPPT`, `FPPT`, `APU`, `Platform`), RTX clock cap, PCIe ASPM policy, GPU mode, display refresh rate, and Panel Overdrive.
 - **AC / Battery Auto-Switch:** automatically switches between your chosen plugged-in and battery modes when power changes.

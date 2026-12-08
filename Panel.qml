@@ -299,9 +299,11 @@ Panel {
     }
   }
 
-  readonly property string helperUpdateCmd: root.hardwareState.source_dir
-    ? ("cd \"" + root.hardwareState.source_dir + "\" && ./install.sh system")
-    : "./install.sh system"
+  readonly property string helperUpdateCmd: {
+    const dir = String(root.hardwareState.source_dir ?? "")
+    if (!dir || !dir.startsWith("/") || /['\\\x00-\x1f\x7f]/.test(dir)) return ""
+    return "cd '" + dir + "' && ./install.sh system"
+  }
 
   Process { id: shareMode }
   Process { id: refreshModeProc }
@@ -537,10 +539,14 @@ Panel {
                   tooltipText: root.t("helperUpdateTitle")
                   focusable: true
                   bordered: true
-                  enabled: !copyCmdProc.running && !actions.running
+                  enabled: !copyCmdProc.running && !actions.running && (
+                    (root.hardwareState.privileged_helper === false || root.hardwareState.helper_outdated === true)
+                      ? root.helperUpdateCmd !== ""
+                      : true
+                  )
                   onClicked: {
                     if (root.hardwareState.privileged_helper === false || root.hardwareState.helper_outdated === true) {
-                      copyCmdProc.running = true
+                      if (root.helperUpdateCmd !== "") copyCmdProc.running = true
                     } else {
                       root.call(["polkit-install"], true)
                     }
@@ -651,8 +657,8 @@ Panel {
                   bordered: true
                   selected: true
                   focusable: true
-                  enabled: !copyCmdProc.running
-                  onClicked: copyCmdProc.running = true
+                  enabled: root.helperUpdateCmd !== "" && !copyCmdProc.running
+                  onClicked: if (root.helperUpdateCmd !== "") copyCmdProc.running = true
                 },
                 Button {
                   visible: root.hardwareState.privileged_helper === true

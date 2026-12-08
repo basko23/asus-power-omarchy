@@ -159,19 +159,35 @@ fn set_frequency(mhz: u32) -> Result<()> {
     let previous = paths
         .iter()
         .map(|path| {
-            let path = path.join("scaling_max_freq");
+            let max_path = path.join("scaling_max_freq");
+            let p_min = read::<u32>(path.join("scaling_min_freq")).unwrap_or(limits.min);
+            let p_max = read::<u32>(path.join("cpuinfo_max_freq")).unwrap_or(limits.max);
             let value =
-                read::<u32>(&path).ok_or("Cannot read the existing CPU frequency limit.")?;
-            Ok((path, value))
+                read::<u32>(&max_path).ok_or("Cannot read the existing CPU frequency limit.")?;
+            Ok((max_path, value, p_min, p_max))
         })
         .collect::<Result<Vec<_>>>()?;
 
-    for (index, (path, _)) in previous.iter().enumerate() {
-        if let Err(error) = write_value(path, khz) {
+    for (index, (path, _, p_min, p_max)) in previous.iter().enumerate() {
+        let target = khz.clamp(*p_min, *p_max);
+        let write_ok = fs::write(path, format!("{target}\n"))
+            .map_err(|error| format!("{}: {error}", path.display()))
+            .and_then(|()| {
+                let retained = read::<u32>(path);
+                // amd_pstate_epp may round scaling_max_freq to the nearest CPPC step.
+                if retained.is_some_and(|v| v.abs_diff(target) <= 100_000) {
+                    Ok(())
+                } else {
+                    Err(format!("{} did not retain the requested value.", path.display()))
+                }
+            });
+        if let Err(error) = write_ok {
             let failed = previous[..=index]
                 .iter()
-                .filter(|(path, original)| read(path) != Some(*original))
-                .filter(|(path, original)| write_value(path, *original).is_err())
+                .filter(|(path, original, _, _)| read(path) != Some(*original))
+                .filter(|(path, original, _, _)| {
+                    fs::write(path, format!("{original}\n")).is_err()
+                })
                 .count();
             return if failed == 0 {
                 Err(error)
@@ -426,7 +442,12 @@ fn status() -> Status {
             let p = PathBuf::from(home)
                 .join(".config/omarchy/plugins/io.github.basko23.asus-power/.source-dir");
             let dir = fs::read_to_string(p).ok()?.trim().to_owned();
-            (!dir.is_empty() && Path::new(&dir).join("install.sh").is_file()).then_some(dir)
+            let path = Path::new(&dir);
+            let safe = !dir.is_empty()
+                && path.is_absolute()
+                && !dir.chars().any(|c| c.is_control() || c == '\'' || c == '\\')
+                && path.join("install.sh").is_file();
+            safe.then_some(dir)
         }),
         deps: serde_json::json!({
             "asusctl": Path::new("/usr/bin/asusctl").is_file(),

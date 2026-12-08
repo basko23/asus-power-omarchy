@@ -213,31 +213,17 @@ pub(crate) struct Modes {
 }
 
 fn extra_silent_mode() -> Mode {
-    let mut ppt = BTreeMap::new();
-    for attr in PPT {
-        if let Some(limit) = armoury_limit(attr).filter(|l| l.min < l.max) {
-            ppt.insert(attr.into(), limit.min);
-        }
-    }
-    let cpu_freq_mhz = crate::frequency_limits(&crate::policies())
-        .map(|limit| 1800u32.clamp(limit.min.div_ceil(1000), limit.max / 1000))
-        .or(Some(1800));
     Mode {
         base: SILENT,
         name: EXTRA_SILENT_NAME.into(),
         icon: Some("󰖔".into()),
         fans_apply: false,
-        power_apply: !ppt.is_empty(),
-        ppt: ppt.clone(),
-        ppt_battery: ppt,
-        cpu_temp: Some(crate::safety::CPU_TEMP_MIN),
+        power_apply: false,
         cpu_boost: Some("disabled".into()),
         cpu_governor: Some("powersave".into()),
-        cpu_freq_mhz,
         gpu_mode: Some("eco".into()),
         display_refresh: Some("low".into()),
         display_overdrive: Some(false),
-        pcie_aspm: Some("powersupersave".into()),
         ..Mode::default()
     }
 }
@@ -1355,11 +1341,13 @@ mod tests {
         assert_eq!(mode.icon.as_deref(), Some("󰖔"));
         assert_eq!(mode.cpu_governor.as_deref(), Some("powersave"));
         assert_eq!(mode.cpu_boost.as_deref(), Some("disabled"));
-        assert_eq!(mode.cpu_temp, Some(crate::safety::CPU_TEMP_MIN));
+        assert_eq!(mode.cpu_temp, None);
+        assert_eq!(mode.cpu_freq_mhz, None);
         assert_eq!(mode.gpu_mode.as_deref(), Some("eco"));
         assert_eq!(mode.display_refresh.as_deref(), Some("low"));
         assert_eq!(mode.display_overdrive, Some(false));
-        assert_eq!(mode.pcie_aspm.as_deref(), Some("powersupersave"));
+        assert_eq!(mode.pcie_aspm, None);
+        assert!(!mode.power_apply);
         assert!(!mode.fans_apply);
     }
 

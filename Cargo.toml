@@ -1,6 +1,6 @@
 [package]
 name = "asus-power-omarchy"
-version = "1.0.7"
+version = "1.0.8"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "CPU and GPU power controls for the Omarchy shell"

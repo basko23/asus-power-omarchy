@@ -226,7 +226,7 @@
   "fanPurgeBtn": "Purge",
   "fanPurgeSeconds": "%1 s",
   "hintFanPurge": "Spins all laptop fans at 100% maximum speed for the chosen duration (10, 20, or 30 seconds) to blow dust out of the heatsinks, then automatically restores your active mode's fan curves.",
-  "hintModeExtraSilent": "Built-in ultra-low-power mode: ASUS Silent profile, CPU Boost off, 1800 MHz ceiling, 75 °C SMU target, minimum firmware PPT, GPU Eco (iGPU only), 60 Hz refresh rate, Overdrive off, and PCIe ASPM SuperSave.",
+  "hintModeExtraSilent": "Built-in ultra-low-power mode: ASUS Silent profile (0 RPM at idle), CPU Boost off, powersave governor + power EPP, GPU Eco (iGPU only), 60 Hz refresh rate, and Overdrive off — tuned for lowest idle and workload energy.",
   "hintModeSilent": "Stock ASUS Quiet ACPI profile: quiet firmware fan curve (0 RPM at idle), low power limits, and power-saving EPP with no software overrides.",
   "hintModeBalanced": "Stock ASUS Balanced ACPI profile: factory balance between acoustics, temperatures, and everyday performance.",
   "hintModeTurbo": "Stock ASUS Performance ACPI profile: maximum factory power limits, aggressive fan curves, and performance EPP for heavy loads and gaming.",
