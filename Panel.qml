@@ -146,11 +146,16 @@ Panel {
   property string hintTitle: ""
   property string hintBody: ""
   property var hintOwner: null
+  property int hintY: 0
 
   function setHint(title, body, owner) {
     hintOwner = owner
     hintTitle = String(title ?? "")
     hintBody = String(body ?? "")
+    if (owner && popout.loadedContent && typeof owner.mapToItem === "function") {
+      const pt = owner.mapToItem(popout.loadedContent, 0, 0)
+      hintY = Math.max(0, Math.round(pt.y))
+    }
   }
   function clearHint(owner) {
     if (hintOwner === owner) {
@@ -630,8 +635,8 @@ Panel {
                 headerRight: [
                   Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    implicitWidth: enginePills.implicitWidth + Style.space(4)
-                    implicitHeight: Style.space(20)
+                    implicitWidth: enginePills.implicitWidth + Style.space(8)
+                    implicitHeight: Style.space(24)
                     radius: Style.cornerRadius
                     color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
                     border.width: 1
@@ -640,7 +645,7 @@ Panel {
                     Row {
                       id: enginePills
                       anchors.centerIn: parent
-                      spacing: 2
+                      spacing: Style.space(4)
 
                       Repeater {
                         model: [{ value: "firmware", label: "FW" }]
@@ -649,8 +654,8 @@ Panel {
                         delegate: Rectangle {
                           required property var modelData
                           readonly property bool active: (root.hardwareState.gpu_state?.engine ?? "") === modelData.value
-                          implicitWidth: pillText.implicitWidth + Style.space(7)
-                          implicitHeight: Style.space(16)
+                          implicitWidth: pillText.implicitWidth + Style.space(10)
+                          implicitHeight: Style.space(18)
                           radius: Math.max(0, Style.cornerRadius - 2)
                           color: active
                             ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
@@ -1331,52 +1336,61 @@ Panel {
           }
         }
       }
+    }
+  }
 
-      // Docked Victoria-style inspector overlay — stays inside panel bounds, never clips off-screen.
-      Rectangle {
-        id: hintCard
-        z: 99
+  // Side Victoria-style tooltip anchored cleanly to the LEFT of the panel beside the hovered block.
+  PopupWindow {
+    id: hintPopup
+    visible: root.opened && root.hintBody !== ""
+    color: "transparent"
+    implicitWidth: Style.space(300)
+    implicitHeight: hintCol.implicitHeight + Style.spacing.md * 2 + 2
+
+    anchor {
+      window: popout
+      adjustment: PopupAdjustment.Slide
+      edges: Edges.Top | Edges.Left
+      gravity: Edges.Bottom | Edges.Left
+      rect.x: -Style.space(8)
+      rect.y: Math.max(Style.space(8), Math.min(root.hintY, Math.max(Style.space(8), popout.height - hintPopup.implicitHeight - Style.space(8))))
+      rect.width: 1
+      rect.height: 1
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      radius: Style.cornerRadius
+      color: Commons.Color.tooltip.background
+      border.width: 1
+      border.color: Commons.Color.accent
+
+      Column {
+        id: hintCol
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        visible: opacity > 0.01
-        opacity: root.hintBody !== "" ? 1 : 0
-        implicitHeight: hintCol.implicitHeight + Style.spacing.md * 2
-        radius: Style.cornerRadius
-        color: Commons.Color.tooltip.background
-        border.width: 1
-        border.color: Commons.Color.accent
-        enabled: false
+        anchors.top: parent.top
+        anchors.margins: Style.spacing.md
+        spacing: Style.spacing.xs
 
-        Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
-
-        Column {
-          id: hintCol
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.top: parent.top
-          anchors.margins: Style.spacing.md
-          spacing: Style.spacing.xs
-
-          Text {
-            visible: root.hintTitle !== ""
-            width: parent.width
-            text: root.hintTitle
-            textFormat: Text.PlainText
-            color: Commons.Color.accent
-            font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
-            font.bold: true
-          }
-          Text {
-            width: parent.width
-            text: root.hintBody
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            color: Commons.Color.tooltip.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
-          }
+        Text {
+          visible: root.hintTitle !== ""
+          width: parent.width
+          text: root.hintTitle
+          textFormat: Text.PlainText
+          color: Commons.Color.accent
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+        }
+        Text {
+          width: parent.width
+          text: root.hintBody
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          color: Commons.Color.tooltip.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
         }
       }
     }
