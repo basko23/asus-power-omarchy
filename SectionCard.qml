@@ -56,7 +56,7 @@ Rectangle {
         Row {
           id: titleRow
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.space(10)
+          spacing: Style.space(6)
 
           // Borderless accent-bar + icon mini-block with fixed width so all titles align on one vertical axis
           Item {

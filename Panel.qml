@@ -929,98 +929,71 @@ Panel {
 
               SectionCard {
                 width: parent.width
-                icon: "󰍹"
-                title: root.t("display")
-                hint: root.t("hintDisplay")
-                accentColor: Commons.Color.muted
-
-                headerRight: [
-                  Text {
-                    visible: root.hw.overdrive != null
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Overdrive"
-                    textFormat: Text.PlainText
-                    color: Commons.Color.popups.text
-                    opacity: 0.78
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.bodySmall
-                  },
-                  ToggleSwitch {
-                    visible: root.hw.overdrive != null
-                    anchors.verticalCenter: parent.verticalCenter
-                    checked: root.hw.overdrive === 1
-                    enabled: root.writable
-                    opacity: enabled ? 1 : 0.45
-                    foreground: Commons.Color.popups.text
-                    trackHeight: 18
-                    onToggled: if (root.writable) root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
-                  },
-                  InfoHint {
-                    visible: root.hw.overdrive != null
-                    anchors.verticalCenter: parent.verticalCenter
-                    title: "Panel Overdrive"
-                    hint: root.t("hintOverdrive")
-                  }
-                ]
-
-                RowLayout {
-                  width: parent.width
-                  spacing: Style.spacing.xs
-                  Repeater {
-                    model: [
-                      { value: "low", label: root.t("lowHz") },
-                      { value: "high", label: root.t("highHz") },
-                      { value: "auto", label: root.t("sourceHz") }
-                    ]
-                    delegate: Button {
-                      required property var modelData
-                      Layout.fillWidth: true
-                      Layout.preferredWidth: 1
-                      text: modelData.label
-                      implicitHeight: Style.space(30)
-                      fontSize: Style.font.bodySmall
-                      selected: preferences.automaticRefresh && modelData.value === "auto"
-                      bordered: true
-                      focusable: true
-                      enabled: !actions.running
-                      onClicked: {
-                        preferences.automaticRefresh = modelData.value === "auto"
-                        root.call(["refresh", modelData.value], false)
-                      }
-                    }
-                  }
-                }
-              }
-
-              SectionCard {
-                width: parent.width
                 visible: root.hw.aura === true
                 icon: "󰌌"
                 title: root.t("keyboardBrightness")
                 hint: root.t("hintKeyboardBrightness")
                 accentColor: Commons.Color.muted
 
-                RowLayout {
-                  width: parent.width
-                  spacing: Style.spacing.xs
-                  Repeater {
-                    model: ["off", "low", "med", "high"]
-                    delegate: Button {
-                      required property string modelData
-                      required property int index
-                      Layout.fillWidth: true
-                      Layout.preferredWidth: 1
-                      text: root.t(modelData)
-                      implicitHeight: Style.space(30)
-                      fontSize: Style.font.bodySmall
-                      selected: (root.hw.keyboard ?? -1) === index
-                      bordered: true
-                      focusable: true
-                      enabled: !actions.running
-                      onClicked: root.call(["keyboard", modelData], false)
+                headerRight: [
+                  Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: kbdPills.implicitWidth + Style.space(6)
+                    implicitHeight: Style.space(24)
+                    radius: Style.cornerRadius
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                    Row {
+                      id: kbdPills
+                      anchors.centerIn: parent
+                      spacing: Style.space(3)
+
+                      Repeater {
+                        model: [
+                          { value: "off", label: root.t("off") },
+                          { value: "low", label: "1" },
+                          { value: "med", label: "2" },
+                          { value: "high", label: "3" }
+                        ]
+                        delegate: Rectangle {
+                          required property var modelData
+                          required property int index
+                          readonly property bool active: (root.hw.keyboard ?? -1) === index
+                          implicitWidth: Math.max(Style.space(24), kbdPillText.implicitWidth + Style.space(10))
+                          implicitHeight: Style.space(18)
+                          radius: Math.max(0, Style.cornerRadius - 2)
+                          color: active
+                            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                            : (kbdPillMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : "transparent")
+                          border.width: active ? 1 : 0
+                          border.color: Commons.Color.accent
+
+                          Text {
+                            id: kbdPillText
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            textFormat: Text.PlainText
+                            color: active ? Commons.Color.accent : Commons.Color.popups.text
+                            opacity: active ? 1.0 : 0.72
+                            font.family: Style.font.family
+                            font.pixelSize: Style.font.caption
+                            font.bold: active
+                          }
+                          MouseArea {
+                            id: kbdPillMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: !actions.running
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.call(["keyboard", modelData.value], false)
+                          }
+                        }
+                      }
                     }
                   }
-                }
+                ]
               }
 
               SectionCard {
@@ -1396,7 +1369,73 @@ Panel {
               }
             }
 
-            // ===================== SYSTEM CPU FREQ & GPU LIMITS (POWER TAB) =====================
+            // ===================== SYSTEM CPU FREQ & DISPLAY (POWER TAB) =====================
+            SectionCard {
+              width: parent.width
+              visible: root.tab === "power"
+              icon: "󰍹"
+              title: root.t("display")
+              hint: root.t("hintDisplay")
+              accentColor: Commons.Color.muted
+
+              headerRight: [
+                Text {
+                  visible: root.hw.overdrive != null
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Overdrive"
+                  textFormat: Text.PlainText
+                  color: Commons.Color.popups.text
+                  opacity: 0.78
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                },
+                ToggleSwitch {
+                  visible: root.hw.overdrive != null
+                  anchors.verticalCenter: parent.verticalCenter
+                  checked: root.hw.overdrive === 1
+                  enabled: root.writable
+                  opacity: enabled ? 1 : 0.45
+                  foreground: Commons.Color.popups.text
+                  trackHeight: 18
+                  onToggled: if (root.writable) root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
+                },
+                InfoHint {
+                  visible: root.hw.overdrive != null
+                  anchors.verticalCenter: parent.verticalCenter
+                  title: "Panel Overdrive"
+                  hint: root.t("hintOverdrive")
+                }
+              ]
+
+              RowLayout {
+                width: parent.width
+                spacing: Style.spacing.xs
+                Repeater {
+                  model: [
+                    { value: "low", label: root.t("lowHz") },
+                    { value: "high", label: root.t("highHz") },
+                    { value: "auto", label: root.t("sourceHz") }
+                  ]
+                  delegate: Button {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    text: modelData.label
+                    implicitHeight: Style.space(30)
+                    fontSize: Style.font.bodySmall
+                    selected: preferences.automaticRefresh && modelData.value === "auto"
+                    bordered: true
+                    focusable: true
+                    enabled: !actions.running
+                    onClicked: {
+                      preferences.automaticRefresh = modelData.value === "auto"
+                      root.call(["refresh", modelData.value], false)
+                    }
+                  }
+                }
+              }
+            }
+
             SectionCard {
               width: parent.width
               visible: root.tab === "power" && root.hardwareState.frequency != null
