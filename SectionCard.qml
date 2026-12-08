@@ -5,7 +5,7 @@ import qs.Commons as Commons
 import qs.Ui
 
 // Visually distinct settings block with a themed surface, left accent bar,
-// crisp border, optional header controls, and Victoria-style hover tooltip.
+// crisp border, optional header controls, and docked Victoria-style hover hint.
 Rectangle {
   id: root
   property string title: ""
@@ -25,6 +25,15 @@ Rectangle {
 
   Behavior on border.color { ColorAnimation { duration: Style.duration(120) } }
 
+  function findHost() {
+    let p = root.parent
+    while (p) {
+      if (typeof p.setHint === "function") return p
+      p = p.parent
+    }
+    return null
+  }
+
   Column {
     id: outerColumn
     anchors.left: parent.left
@@ -41,7 +50,7 @@ Rectangle {
 
       Item {
         Layout.fillWidth: true
-        implicitHeight: Math.max(titleRow.implicitHeight, Style.space(22))
+        implicitHeight: Math.max(titleRow.implicitHeight, Style.space(20))
 
         Row {
           id: titleRow
@@ -51,7 +60,7 @@ Rectangle {
           Rectangle {
             visible: root.title !== ""
             width: Style.space(3)
-            height: Style.space(13)
+            height: Style.space(12)
             radius: Style.space(2)
             anchors.verticalCenter: parent.verticalCenter
             color: root.accentColor
@@ -82,14 +91,14 @@ Rectangle {
           hoverEnabled: root.hint !== ""
           acceptedButtons: Qt.NoButton
           cursorShape: root.hint !== "" ? Qt.WhatsThisCursor : Qt.ArrowCursor
-        }
-
-        PanelToolTip {
-          visible: titleMouse.containsMouse && root.hint !== ""
-          delay: 250
-          timeout: 20000
-          width: Style.space(320)
-          text: (root.title !== "" ? root.title + "\n\n" : "") + root.hint
+          onEntered: {
+            const host = root.findHost()
+            if (host && root.hint !== "") host.setHint(root.title, root.hint, root)
+          }
+          onExited: {
+            const host = root.findHost()
+            if (host) host.clearHint(root)
+          }
         }
       }
 
@@ -106,5 +115,10 @@ Rectangle {
       visible: children.length > 0
       spacing: Style.spacing.sm
     }
+  }
+
+  Component.onDestruction: {
+    const host = root.findHost()
+    if (host) host.clearHint(root)
   }
 }

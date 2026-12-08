@@ -143,11 +143,31 @@ Panel {
     return { current: value, min: min, max: max }
   }
 
+  property string hintTitle: ""
+  property string hintBody: ""
+  property var hintOwner: null
+
+  function setHint(title, body, owner) {
+    hintOwner = owner
+    hintTitle = String(title ?? "")
+    hintBody = String(body ?? "")
+  }
+  function clearHint(owner) {
+    if (hintOwner === owner) {
+      hintOwner = null
+      hintTitle = ""
+      hintBody = ""
+    }
+  }
+
   onOpenedChanged: {
     if (opened) {
       gpu = ({})
       statusKey = ""
       output = ""
+      hintOwner = null
+      hintTitle = ""
+      hintBody = ""
       refresh()
     }
   }
@@ -395,6 +415,8 @@ Panel {
 
     content: FocusScope {
       property bool editingMode: editor.dirty
+      function setHint(title, body, owner) { root.setHint(title, body, owner) }
+      function clearHint(owner) { root.clearHint(owner) }
       anchors.fill: parent
       implicitHeight: header.implicitHeight + stack.implicitHeight
         + (feedbackBanner.visible ? feedbackBanner.implicitHeight + frame.spacing : 0)
@@ -609,7 +631,7 @@ Panel {
                   Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     implicitWidth: enginePills.implicitWidth + Style.space(4)
-                    implicitHeight: Style.space(22)
+                    implicitHeight: Style.space(20)
                     radius: Style.cornerRadius
                     color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
                     border.width: 1
@@ -627,9 +649,9 @@ Panel {
                         delegate: Rectangle {
                           required property var modelData
                           readonly property bool active: (root.hardwareState.gpu_state?.engine ?? "") === modelData.value
-                          implicitWidth: pillText.implicitWidth + Style.space(10)
-                          implicitHeight: Style.space(18)
-                          radius: Math.max(0, Style.cornerRadius - 1)
+                          implicitWidth: pillText.implicitWidth + Style.space(7)
+                          implicitHeight: Style.space(16)
+                          radius: Math.max(0, Style.cornerRadius - 2)
                           color: active
                             ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
                             : (pillMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : "transparent")
@@ -644,7 +666,7 @@ Panel {
                             color: active ? Commons.Color.accent : Commons.Color.popups.text
                             opacity: active ? 1.0 : 0.72
                             font.family: Style.font.family
-                            font.pixelSize: Style.font.caption
+                            font.pixelSize: Math.max(9, Style.font.caption - 1)
                             font.bold: active
                           }
                           MouseArea {
@@ -689,15 +711,18 @@ Panel {
                         if (root.writable) root.call(["gpu-select", modelData.mode], true)
                         else root.call(["gpu-mode", modelData.mode === "eco" ? "integrated" : "hybrid"], false)
                       }
-                      HoverHandler { id: gpuBtnHover }
-                      PanelToolTip {
-                        visible: gpuBtnHover.hovered
-                        delay: 250
-                        timeout: 20000
-                        width: Style.space(310)
-                        text: root.gpuModeName(modelData.mode) + "\n\n"
-                          + root.gpuModeHint(modelData.mode)
-                          + (modelData.reason ? "\n\n" + modelData.reason : "")
+                      HoverHandler {
+                        onHoveredChanged: {
+                          if (hovered) {
+                            root.setHint(
+                              root.gpuModeName(modelData.mode),
+                              root.gpuModeHint(modelData.mode) + (modelData.reason ? "\n\n" + modelData.reason : ""),
+                              gpuBtn
+                            )
+                          } else {
+                            root.clearHint(gpuBtn)
+                          }
+                        }
                       }
                     }
                   }
@@ -1303,6 +1328,54 @@ Panel {
             color: root.failed ? Commons.Color.urgent : Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
+          }
+        }
+      }
+
+      // Docked Victoria-style inspector overlay — stays inside panel bounds, never clips off-screen.
+      Rectangle {
+        id: hintCard
+        z: 99
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        visible: opacity > 0.01
+        opacity: root.hintBody !== "" ? 1 : 0
+        implicitHeight: hintCol.implicitHeight + Style.spacing.md * 2
+        radius: Style.cornerRadius
+        color: Commons.Color.tooltip.background
+        border.width: 1
+        border.color: Commons.Color.accent
+        enabled: false
+
+        Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+
+        Column {
+          id: hintCol
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.spacing.md
+          spacing: Style.spacing.xs
+
+          Text {
+            visible: root.hintTitle !== ""
+            width: parent.width
+            text: root.hintTitle
+            textFormat: Text.PlainText
+            color: Commons.Color.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+          Text {
+            width: parent.width
+            text: root.hintBody
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Commons.Color.tooltip.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
           }
         }
       }

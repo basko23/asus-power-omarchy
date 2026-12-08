@@ -1,18 +1,25 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui
 
-// Compact info icon with a detailed, wrapped Victoria-style hover tooltip.
+// Compact info icon that feeds the panel's docked Victoria-style inspector card.
 Item {
   id: root
   property string hint: ""
   property string title: ""
-  property real maxWidth: Style.space(320)
 
   visible: hint !== ""
-  implicitWidth: Style.space(18)
-  implicitHeight: Style.space(18)
+  implicitWidth: Style.space(16)
+  implicitHeight: Style.space(16)
+
+  function findHost() {
+    let p = root.parent
+    while (p) {
+      if (typeof p.setHint === "function") return p
+      p = p.parent
+    }
+    return null
+  }
 
   Rectangle {
     anchors.fill: parent
@@ -43,13 +50,18 @@ Item {
     hoverEnabled: true
     acceptedButtons: Qt.NoButton
     cursorShape: Qt.WhatsThisCursor
+    onEntered: {
+      const host = root.findHost()
+      if (host && root.hint !== "") host.setHint(root.title, root.hint, root)
+    }
+    onExited: {
+      const host = root.findHost()
+      if (host) host.clearHint(root)
+    }
   }
 
-  PanelToolTip {
-    visible: mouse.containsMouse && root.hint !== ""
-    delay: 250
-    timeout: 20000
-    width: root.maxWidth
-    text: (root.title !== "" ? root.title + "\n\n" : "") + root.hint
+  Component.onDestruction: {
+    const host = root.findHost()
+    if (host) host.clearHint(root)
   }
 }
