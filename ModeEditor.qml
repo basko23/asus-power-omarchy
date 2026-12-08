@@ -390,6 +390,23 @@ Column {
       }
     }
 
+    Dropdown {
+      width: parent.width
+      rowHeight: Style.space(28)
+      popupRowHeight: Style.space(26)
+      label: root.t("pcieAspm")
+      enabled: root.editable
+      opacity: enabled ? 1 : 0.55
+      value: root.mode.pcie_aspm ?? "default"
+      options: [
+        { value: "default", label: root.t("choiceDefault") },
+        { value: "performance", label: root.t("govPerformance") },
+        { value: "powersave", label: root.t("aspmPowersave") },
+        { value: "powersupersave", label: root.t("aspmSuperSave") }
+      ]
+      onChanged: choice => root.stage("pcie_aspm", choice === "default" ? null : choice)
+    }
+
     LimitRow {
       width: parent.width
       label: root.t("thermal-target")

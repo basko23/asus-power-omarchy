@@ -56,6 +56,7 @@ pub(crate) struct Mode {
     pub(crate) gpu_mode: Option<String>,
     pub(crate) display_refresh: Option<String>,
     pub(crate) display_overdrive: Option<bool>,
+    pub(crate) pcie_aspm: Option<String>,
 }
 
 fn mode_name(value: &str) -> Result<&str> {
@@ -147,6 +148,11 @@ impl Mode {
         if self.display_refresh.as_deref().is_some_and(|r| !matches!(r, "low" | "high" | "auto")) {
             return Err("Invalid mode display refresh setting.".into());
         }
+        if self.pcie_aspm.as_deref().is_some_and(|p| {
+            !matches!(p, "default" | "performance" | "powersave" | "powersupersave")
+        }) {
+            return Err("Invalid PCIe ASPM policy.".into());
+        }
         for curve in [&mut self.fan_cpu, &mut self.fan_gpu, &mut self.fan_mid]
             .into_iter()
             .flatten()
@@ -230,6 +236,7 @@ fn extra_silent_mode() -> Mode {
         gpu_mode: Some("eco".into()),
         display_refresh: Some("low".into()),
         display_overdrive: Some(false),
+        pcie_aspm: Some("powersupersave".into()),
         ..Mode::default()
     }
 }
@@ -704,12 +711,8 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     }
     let aspm_path = Path::new("/sys/module/pcie_aspm/parameters/policy");
     if aspm_path.exists() {
-        let aspm = if mode.base == SILENT && mode.cpu_boost.as_deref() == Some("disabled") {
-            "powersupersave\n"
-        } else {
-            "default\n"
-        };
-        let _ = fs::write(aspm_path, aspm);
+        let aspm = mode.pcie_aspm.as_deref().unwrap_or("default");
+        let _ = fs::write(aspm_path, format!("{aspm}\n"));
     }
     Ok(())
 }
@@ -1092,6 +1095,7 @@ mod tests {
         assert_eq!(mode.gpu_mode.as_deref(), Some("eco"));
         assert_eq!(mode.display_refresh.as_deref(), Some("low"));
         assert_eq!(mode.display_overdrive, Some(false));
+        assert_eq!(mode.pcie_aspm.as_deref(), Some("powersupersave"));
         assert!(!mode.fans_apply);
     }
 
