@@ -59,7 +59,7 @@ Panel {
   property string effect: "static"
   property string auraSpeed: "normal"
   property string auraZone: "1"
-  property int purgeDuration: 10
+  property int purgeDuration: 20
   property int purgeRemaining: 0
 
   PersistentProperties {
@@ -136,9 +136,14 @@ Panel {
   }
   function call(args, elevated) {
     if (actions.running) return
+    if (elevated === true && args[0] !== "system-install" && hardwareState.helper_outdated === true) {
+      show("helperUpdateRequired", true, "")
+      return
+    }
     rootAction = elevated === true
     operation = args[0]
     operationArgs = args
+    if (operation === "fan-purge") purgeRemaining = Number(args[1] ?? purgeDuration)
     show("working", false, "")
     const tool = operation === "system-install" ? localTool : rootTool
     actions.command = (rootAction ? ["/usr/bin/pkexec", tool] : [localTool]).concat(args.map(String))
@@ -554,6 +559,29 @@ Panel {
             width: scroll.width
             spacing: Style.spacing.lg
 
+            SectionCard {
+              width: parent.width
+              visible: root.hardwareState.privileged_helper === false
+                || root.hardwareState.polkit_configured === false
+                || root.hardwareState.helper_outdated === true
+              icon: "󰒃"
+              title: root.hardwareState.helper_outdated === true ? root.t("helperUpdateTitle") : root.t("polkitTitle")
+              hint: root.t("hintPolkit")
+
+              headerRight: [
+                Button {
+                  text: root.hardwareState.helper_outdated === true ? root.t("helperUpdateBtn") : root.t("polkitEnable")
+                  implicitHeight: Style.space(28)
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  selected: true
+                  focusable: true
+                  enabled: !actions.running
+                  onClicked: root.call(["system-install"], true)
+                }
+              ]
+            }
+
             // ===================== OVERVIEW TAB =====================
             Column {
               width: parent.width
@@ -617,29 +645,6 @@ Panel {
                   subtext: root.activeModeName
                   accentValue: false
                 }
-              }
-
-              SectionCard {
-                width: parent.width
-                visible: root.hardwareState.privileged_helper === false
-                  || root.hardwareState.polkit_configured === false
-                  || root.hardwareState.helper_outdated === true
-                icon: "󰒃"
-                title: root.hardwareState.helper_outdated === true ? root.t("helperUpdateTitle") : root.t("polkitTitle")
-                hint: root.t("hintPolkit")
-
-                headerRight: [
-                  Button {
-                    text: root.hardwareState.helper_outdated === true ? root.t("helperUpdateBtn") : root.t("polkitEnable")
-                    implicitHeight: Style.space(28)
-                    fontSize: Style.font.bodySmall
-                    bordered: true
-                    selected: true
-                    focusable: true
-                    enabled: !actions.running
-                    onClicked: root.call(["system-install"], true)
-                  }
-                ]
               }
 
               SectionCard {
@@ -1423,7 +1428,7 @@ Panel {
                 spacing: Style.spacing.xs
 
                 Repeater {
-                  model: [5, 10, 15]
+                  model: [10, 20, 30]
                   delegate: Button {
                     required property int modelData
                     Layout.preferredWidth: Style.space(52)
@@ -1450,10 +1455,7 @@ Panel {
                   bordered: true
                   focusable: true
                   enabled: root.writable
-                  onClicked: {
-                    root.purgeRemaining = root.purgeDuration
-                    root.call(["fan-purge", root.purgeDuration], true)
-                  }
+                  onClicked: root.call(["fan-purge", root.purgeDuration], true)
                   HoverHandler {
                     onHoveredChanged: {
                       if (hovered) root.setHint(root.t("fanPurge"), root.t("hintFanPurge"), purgeBtn)

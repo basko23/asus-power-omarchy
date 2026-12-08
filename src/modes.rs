@@ -721,8 +721,8 @@ fn fan_purge(value: &str) -> Result<()> {
     let secs: u64 = value
         .parse()
         .ok()
-        .filter(|s| matches!(s, 5 | 10 | 15))
-        .ok_or("Purge duration must be 5, 10, or 15 seconds.")?;
+        .filter(|s| matches!(s, 10 | 20 | 30))
+        .ok_or("Purge duration must be 10, 20, or 30 seconds.")?;
     let _guard = lock()?;
     let hwmon = fan_hwmon().ok_or("Fan curve control is unavailable.")?;
     let max_curve: Curve = [
