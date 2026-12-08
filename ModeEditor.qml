@@ -13,6 +13,7 @@ Column {
   property string section: "fans"
   property string powerGroup: "ppt"
   property int selectedMode: 0
+  property bool iconOnlyModes: false
   property bool writable: false
   property bool busy: false
   property var draft: null
@@ -32,6 +33,11 @@ Column {
   spacing: Style.spacing.lg
 
   function t(key) { return strings ? strings.t(key) : key }
+  function modeIcon(m) {
+    if (m?.icon) return m.icon
+    return ["󰾅", "󰓅", "󰌪"][m?.base ?? 0] ?? "󰓅"
+  }
+  readonly property var iconChoices: ["󰌪", "󰾅", "󰓅", "󱐋", "󰈸", "󰖔", "󰊗", "󰣆", "󰒋", "󰚥"]
 
   function discard() {
     draft = null
@@ -115,23 +121,33 @@ Column {
 
     GridLayout {
       width: parent.width
-      columns: Math.min(3, Math.max(1, (root.catalog?.modes ?? []).length))
+      columns: root.iconOnlyModes ? Math.min(5, Math.max(1, (root.catalog?.modes ?? []).length)) : Math.min(3, Math.max(1, (root.catalog?.modes ?? []).length))
       columnSpacing: Style.spacing.xs
       rowSpacing: Style.spacing.xs
       Repeater {
         model: root.catalog?.modes ?? []
         delegate: Button {
+          id: edModeBtn
           required property var modelData
           Layout.fillWidth: true
           Layout.preferredWidth: 1
           implicitHeight: Style.space(30)
-          fontSize: Style.font.bodySmall
-          text: modelData.name
+          fontSize: root.iconOnlyModes ? Style.font.body : Style.font.bodySmall
+          text: root.iconOnlyModes ? root.modeIcon(modelData) : (root.modeIcon(modelData) + "  " + modelData.name)
           selected: modelData.id === root.selectedMode
           bordered: true
           focusable: true
           enabled: !root.busy
           onClicked: root.selectMode(modelData.id)
+          HoverHandler {
+            onHoveredChanged: {
+              let host = edModeBtn.parent
+              while (host && typeof host.setHint !== "function") host = host.parent
+              if (!host) return
+              if (hovered && root.iconOnlyModes) host.setHint(modelData.name, root.t("hintPerformanceModes"), edModeBtn)
+              else host.clearHint(edModeBtn)
+            }
+          }
         }
       }
     }
@@ -194,6 +210,47 @@ Column {
         focusable: true
         enabled: root.editable
         onClicked: root.command(["mode-remove", root.selectedMode], true)
+      }
+    }
+
+    RowLayout {
+      width: parent.width
+      visible: root.hasMode && !root.builtin
+      spacing: Style.spacing.xs
+
+      Repeater {
+        model: root.iconChoices
+        delegate: Rectangle {
+          required property string modelData
+          readonly property bool active: (root.mode.icon ?? root.modeIcon(root.mode)) === modelData
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          implicitHeight: Style.space(26)
+          radius: Style.cornerRadius
+          color: active
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+            : (icMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04))
+          border.width: 1
+          border.color: active ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+          Text {
+            anchors.centerIn: parent
+            text: modelData
+            textFormat: Text.PlainText
+            color: active ? Commons.Color.accent : Commons.Color.popups.text
+            opacity: active ? 1.0 : 0.78
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+          MouseArea {
+            id: icMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: root.editable
+            cursorShape: root.editable ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: root.stage("icon", modelData)
+          }
+        }
       }
     }
   }

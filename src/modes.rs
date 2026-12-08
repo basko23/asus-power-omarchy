@@ -35,6 +35,7 @@ pub(crate) type Curve = [u8; 16];
 pub(crate) struct Mode {
     pub(crate) base: u8,
     name: String,
+    icon: Option<String>,
     fans_apply: bool,
     power_apply: bool,
     fan_cpu: Option<Curve>,
@@ -81,6 +82,16 @@ impl Mode {
     fn validate(&mut self, base: u8) -> Result<()> {
         self.base = base;
         self.name = mode_name(&self.name)?.into();
+        if let Some(ref icon) = self.icon {
+            let trimmed = icon.trim();
+            if trimmed.is_empty() {
+                self.icon = None;
+            } else if trimmed.chars().count() > 4 || trimmed.chars().any(char::is_control) {
+                return Err("Invalid mode icon.".into());
+            } else {
+                self.icon = Some(trimmed.into());
+            }
+        }
         if self.cpu_temp == Some(DEFAULT_TEMP) {
             self.cpu_temp = None;
         }
@@ -409,7 +420,7 @@ fn edit<T>(update: impl FnOnce(&mut Modes) -> Result<T>) -> Result<T> {
 fn summary(db: &Modes) -> serde_json::Value {
     let modes = db.ordered().into_iter().filter_map(|id| {
         let mode = db.modes.get(&id)?;
-        Some(serde_json::json!({ "id": id, "name": mode.name, "base": mode.base, "builtin": id < 3, "display_refresh": mode.display_refresh }))
+        Some(serde_json::json!({ "id": id, "name": mode.name, "icon": mode.icon, "base": mode.base, "builtin": id < 3, "display_refresh": mode.display_refresh }))
     }).collect::<Vec<_>>();
     serde_json::json!({ "mode": db.mode, "modes": modes, "mode_ac": db.mode_ac,
         "mode_battery": db.mode_battery })

@@ -64,6 +64,7 @@ Panel {
     id: preferences
     reloadableId: "asus.power.preferences"
     property bool automaticRefresh: false
+    property bool iconOnlyModes: false
   }
 
   Connections {
@@ -80,6 +81,15 @@ Panel {
     const modes = catalog.modes ?? []
     const found = modes.find(m => m.id === catalog.mode)
     return found ? found.name : ""
+  }
+  function modeIcon(m) {
+    if (m?.icon) return m.icon
+    return ["󰾅", "󰓅", "󰌪"][m?.base ?? 0] ?? root.icon
+  }
+  readonly property string activeModeIcon: {
+    const modes = catalog.modes ?? []
+    const found = modes.find(m => m.id === catalog.mode)
+    return found ? modeIcon(found) : root.icon
   }
   readonly property string activeGpuMode: hardwareState.gpu_state?.target ?? hardwareState.gpu_state?.mode ?? ""
 
@@ -171,6 +181,8 @@ Panel {
       hintBody = ""
     }
   }
+
+  Component.onCompleted: refresh()
 
   onOpenedChanged: {
     if (opened) {
@@ -319,7 +331,7 @@ Panel {
     id: barButton
     anchors.fill: parent
     bar: root.bar
-    text: root.icon
+    text: root.activeModeIcon
     tooltipText: {
       let parts = [root.t("title")]
       if (root.activeModeName !== "") parts.push(root.plain(root.activeModeName))
@@ -613,25 +625,53 @@ Panel {
                 title: root.t("performanceMode")
                 hint: root.t("hintPerformanceMode")
 
+                headerRight: [
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.t("iconsOnly")
+                    textFormat: Text.PlainText
+                    color: Commons.Color.popups.text
+                    opacity: 0.72
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  },
+                  ToggleSwitch {
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: preferences.iconOnlyModes
+                    foreground: Commons.Color.popups.text
+                    trackHeight: 16
+                    onToggled: preferences.iconOnlyModes = !preferences.iconOnlyModes
+                  }
+                ]
+
                 GridLayout {
                   width: parent.width
-                  columns: Math.min(3, Math.max(1, (root.catalog.modes ?? []).length))
+                  columns: preferences.iconOnlyModes
+                    ? Math.min(5, Math.max(1, (root.catalog.modes ?? []).length))
+                    : Math.min(3, Math.max(1, (root.catalog.modes ?? []).length))
                   columnSpacing: Style.spacing.xs
                   rowSpacing: Style.spacing.xs
                   Repeater {
                     model: root.catalog.modes ?? []
                     delegate: Button {
+                      id: ovModeBtn
                       required property var modelData
                       Layout.fillWidth: true
                       Layout.preferredWidth: 1
-                      text: modelData.name
+                      text: preferences.iconOnlyModes ? root.modeIcon(modelData) : (root.modeIcon(modelData) + "  " + modelData.name)
                       implicitHeight: Style.space(30)
-                      fontSize: Style.font.bodySmall
+                      fontSize: preferences.iconOnlyModes ? Style.font.body : Style.font.bodySmall
                       selected: modelData.id === root.catalog.mode
                       bordered: true
                       focusable: true
                       enabled: root.writable || modelData.builtin
                       onClicked: root.assignMode(modelData, "current")
+                      HoverHandler {
+                        onHoveredChanged: {
+                          if (hovered && preferences.iconOnlyModes) root.setHint(modelData.name, root.t("hintPerformanceMode"), ovModeBtn)
+                          else root.clearHint(ovModeBtn)
+                        }
+                      }
                     }
                   }
                 }
@@ -1310,6 +1350,7 @@ Panel {
               hardware: root.hardwareState
               strings: tr
               selectedMode: root.editId
+              iconOnlyModes: preferences.iconOnlyModes
               section: root.tab
               busy: actions.running
               writable: root.writable

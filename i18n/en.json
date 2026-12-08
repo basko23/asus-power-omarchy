@@ -8,6 +8,7 @@
   "tabPower": "Power",
   "tabKeyboard": "Keyboard",
   "performanceMode": "Performance mode",
+  "iconsOnly": "Icons only",
   "performanceModes": "Performance modes",
   "builtinReadOnly": "Built-in mode is read-only. Add a named copy to customize it.",
   "newModeName": "New mode name",
