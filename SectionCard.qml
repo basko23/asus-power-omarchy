@@ -58,30 +58,29 @@ Rectangle {
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(10)
 
-          // Unified accent-bar + icon mini-block with fixed width so all titles align on one vertical axis
-          Rectangle {
+          // Borderless accent-bar + icon mini-block with fixed width so all titles align on one vertical axis
+          Item {
             visible: root.icon !== "" || root.title !== ""
-            width: root.icon !== "" ? Style.space(26) : Style.space(4)
-            height: Style.space(22)
-            radius: Math.max(2, Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, 5) : 0)
+            width: root.icon !== "" ? Style.space(22) : Style.space(4)
+            height: Style.space(20)
             anchors.verticalCenter: parent.verticalCenter
-            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
-            border.width: 1
-            border.color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.32)
-            clip: true
 
             Rectangle {
+              id: accentBar
               anchors.left: parent.left
-              anchors.top: parent.top
-              anchors.bottom: parent.bottom
+              anchors.verticalCenter: parent.verticalCenter
               width: Style.space(3)
+              height: Style.space(13)
+              radius: Style.space(2)
               color: root.accentColor
+              opacity: 0.9
             }
 
             Text {
               visible: root.icon !== ""
-              anchors.centerIn: parent
-              anchors.horizontalCenterOffset: Style.space(1)
+              anchors.left: accentBar.right
+              anchors.leftMargin: Style.space(5)
+              anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: root.icon
               color: root.accentColor
