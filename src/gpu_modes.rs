@@ -633,14 +633,13 @@ fn change(engine: Engine, mode: Mode, explicit: bool) -> Result<Option<&'static 
     Ok(None)
 }
 
-fn select(mode: Mode) -> Result<()> {
-    let _guard = crate::modes::lock()?;
+fn select_unlocked(mode: Mode, quiet: bool) -> Result<()> {
     let mut config = load()?;
     match change(controller(config), mode, true) {
         Ok(notice) => {
             config.target = Some(mode);
             save(config)?;
-            if let Some(notice) = notice {
+            if !quiet && let Some(notice) = notice {
                 println!("{notice}");
             }
             Ok(())
@@ -648,11 +647,24 @@ fn select(mode: Mode) -> Result<()> {
         Err(error) if error.starts_with("GPU in use:") => {
             config.target = Some(mode);
             save(config)?;
-            println!("Eco postponed. {error}");
+            if !quiet {
+                println!("Eco postponed. {error}");
+            }
             Ok(())
         }
         Err(error) => Err(error),
     }
+}
+
+pub(crate) fn apply_from_mode(value: &str) -> Result<()> {
+    let mode: Mode =
+        serde_json::from_value(serde_json::Value::String(value.into())).map_err(|e| e.to_string())?;
+    select_unlocked(mode, true)
+}
+
+fn select(mode: Mode) -> Result<()> {
+    let _guard = crate::modes::lock()?;
+    select_unlocked(mode, false)
 }
 
 fn select_engine(engine: Engine) -> Result<()> {

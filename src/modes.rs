@@ -676,7 +676,7 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         let _ = crate::set_frequency(limit.max / 1000);
     }
     if let Some(ref gpu_target) = mode.gpu_mode {
-        let _ = crate::gpu_modes::run(&["gpu-select", gpu_target]);
+        let _ = crate::gpu_modes::apply_from_mode(gpu_target);
     }
     if let Some(overdrive) = mode.display_overdrive {
         let _ = crate::laptop::run(&["overdrive", if overdrive { "1" } else { "0" }]);

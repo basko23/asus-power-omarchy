@@ -600,6 +600,7 @@ fn run(args: &[&str]) -> Result<()> {
             }
             fs::write(POLKIT_ACTION, POLKIT_ACTION_XML).map_err(|e| e.to_string())?;
             fs::write(POLKIT_RULE, POLKIT_RULE_JS).map_err(|e| e.to_string())?;
+            let _ = command("/usr/bin/pkill", &["-f", "/usr/local/bin/asus-power-omarchy mode-select"]);
             let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
             let _ = command("/usr/bin/systemctl", &["enable", "--now", "asus-power-omarchy.service"]);
             let _ = command("/usr/bin/systemctl", &["restart", "asus-power-omarchy.service"]);
