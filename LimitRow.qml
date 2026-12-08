@@ -8,6 +8,7 @@ ColumnLayout {
   id: root
 
   property string label: ""
+  property string hint: ""
   property string unit: ""
   property string applyLabel: ""
   property string currentPrefix: "Current: %1"
@@ -52,14 +53,24 @@ ColumnLayout {
       Layout.fillWidth: true
       spacing: 0
 
-      Text {
+      RowLayout {
         Layout.fillWidth: true
-        text: root.label
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
+        spacing: Style.spacing.xs
+
+        Text {
+          Layout.fillWidth: true
+          text: root.label
+          textFormat: Text.PlainText
+          elide: Text.ElideRight
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+        }
+
+        InfoHint {
+          title: root.label
+          hint: root.hint
+        }
       }
 
       Text {

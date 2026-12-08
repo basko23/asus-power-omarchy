@@ -128,6 +128,16 @@ Panel {
   function gpuModeName(mode) {
     return ({ eco: "Eco", standard: "Standard", optimized: "Optimized", ultimate: "Ultimate", smart: "Smart" })[mode] ?? mode
   }
+  function gpuModeHint(mode) {
+    const map = {
+      eco: "hintGpuEco",
+      standard: "hintGpuStandard",
+      optimized: "hintGpuOptimized",
+      smart: "hintGpuSmart",
+      ultimate: "hintGpuUltimate"
+    }
+    return map[mode] ? root.t(map[mode]) : ""
+  }
   function range(value, min, max) {
     return { current: value, min: min, max: max }
   }
@@ -291,9 +301,9 @@ Panel {
     Layout.preferredWidth: 1
     implicitHeight: tileColumn.implicitHeight + Style.spacing.xs * 2
     radius: Style.cornerRadius
-    color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
+    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
     border.width: 1
-    border.color: Commons.Color.popups.border
+    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
 
     ColumnLayout {
       id: tileColumn
@@ -332,8 +342,8 @@ Panel {
     open: root.opened
     yielding: root.rootAction && actions.running
     focusTarget: popout.loadedContent
-    contentWidth: popout.fittedContentWidth(Style.space(450))
-    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(620))
+    contentWidth: popout.fittedContentWidth(Style.space(460))
+    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(640))
 
     content: FocusScope {
       property bool editingMode: editor.dirty
@@ -406,8 +416,6 @@ Panel {
               }
             }
           }
-
-          PanelSeparator { Layout.fillWidth: true }
         }
 
         Flickable {
@@ -460,173 +468,190 @@ Panel {
                 }
               }
 
-              PanelSectionHeader {
+              SectionCard {
                 width: parent.width
-                foreground: Commons.Color.popups.text
-                text: root.t("performanceMode")
-              }
-              Flow {
-                width: parent.width
-                spacing: Style.spacing.xs
-                Repeater {
-                  model: root.catalog.modes ?? []
-                  delegate: Button {
-                    required property var modelData
-                    text: modelData.name
-                    selected: modelData.id === root.catalog.mode
-                    bordered: true
-                    focusable: true
-                    enabled: root.writable || modelData.builtin
-                    onClicked: root.assignMode(modelData, "current")
-                  }
-                }
-              }
+                title: root.t("performanceMode")
+                hint: root.t("hintPerformanceMode")
 
-              PanelSeparator { width: parent.width }
-
-              RowLayout {
-                width: parent.width
-                spacing: Style.spacing.sm
-
-                PanelSectionHeader {
-                  Layout.fillWidth: true
-                  foreground: Commons.Color.popups.text
-                  text: root.t("gpuMode")
-                }
-                Dropdown {
-                  showLabel: false
-                  Layout.preferredWidth: Style.space(138)
-                  rowHeight: Style.space(30)
-                  enabled: root.writable
-                  opacity: enabled ? 1 : 0.55
-                  value: root.hardwareState.gpu_state?.engine ?? ""
-                  options: [{ value: "firmware", label: "Firmware" }]
-                    .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
-                    .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
-                  onChanged: value => root.call(["gpu-engine", value], true)
-                }
-              }
-              Flow {
-                width: parent.width
-                spacing: Style.spacing.xs
-                Repeater {
-                  model: root.hardwareState.gpu_state?.choices ?? []
-                  delegate: Button {
-                    required property var modelData
-                    text: root.gpuModeName(modelData.mode)
-                    selected: root.activeGpuMode === modelData.mode
-                    enabled: modelData.available && (root.writable
-                      || root.hw.gpu_backend === "supergfxd" && ["eco", "standard"].includes(modelData.mode))
-                    focusable: true
-                    bordered: true
-                    opacity: enabled ? 1 : 0.5
-                    onClicked: {
-                      if (root.writable) root.call(["gpu-mode", modelData.mode], true)
-                      else root.call(["gpu-mode", modelData.mode === "eco" ? "integrated" : "hybrid"], false)
+                Flow {
+                  width: parent.width
+                  spacing: Style.spacing.xs
+                  Repeater {
+                    model: root.catalog.modes ?? []
+                    delegate: Button {
+                      required property var modelData
+                      text: modelData.name
+                      selected: modelData.id === root.catalog.mode
+                      bordered: true
+                      focusable: true
+                      enabled: root.writable || modelData.builtin
+                      onClicked: root.assignMode(modelData, "current")
                     }
                   }
                 }
               }
-              Text {
+
+              SectionCard {
                 width: parent.width
-                text: (root.hardwareState.gpu_state?.choices ?? []).filter(choice => choice.reason)
-                  .map(choice => root.gpuModeName(choice.mode) + " · " + choice.reason)
-                  .concat(!root.hardwareState.privileged_helper && root.hardwareState.gpu_state?.modes?.includes("optimized")
-                    ? [root.t("optimizedHelperHint")] : []).join("\n")
-                visible: text !== ""
-                textFormat: Text.PlainText
-                color: Commons.Color.popups.text
-                opacity: 0.68
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                wrapMode: Text.Wrap
-              }
+                title: root.t("gpuMode")
+                hint: root.t("hintGpuMode")
 
-              PanelSeparator { width: parent.width }
+                headerRight: [
+                  Dropdown {
+                    showLabel: false
+                    width: Style.space(132)
+                    rowHeight: Style.space(28)
+                    enabled: root.writable
+                    opacity: enabled ? 1 : 0.55
+                    value: root.hardwareState.gpu_state?.engine ?? ""
+                    options: [{ value: "firmware", label: "Firmware" }]
+                      .concat(root.hardwareState.gpu_state?.cardwire_installed ? [{ value: "cardwire", label: "Cardwire" }] : [])
+                      .concat(root.hardwareState.gpu_state?.supergfx_installed ? [{ value: "supergfx", label: "Supergfx" }] : [])
+                    onChanged: value => root.call(["gpu-engine", value], true)
+                  },
+                  InfoHint {
+                    anchors.verticalCenter: parent.verticalCenter
+                    title: root.t("gpuEngine")
+                    hint: root.t("hintGpuEngine")
+                  }
+                ]
 
-              RowLayout {
-                width: parent.width
-                spacing: Style.spacing.sm
-
-                PanelSectionHeader {
-                  Layout.fillWidth: true
-                  foreground: Commons.Color.popups.text
-                  text: root.t("display")
+                Flow {
+                  width: parent.width
+                  spacing: Style.spacing.xs
+                  Repeater {
+                    model: root.hardwareState.gpu_state?.choices ?? []
+                    delegate: Button {
+                      id: gpuBtn
+                      required property var modelData
+                      text: root.gpuModeName(modelData.mode)
+                      selected: root.activeGpuMode === modelData.mode
+                      enabled: modelData.available && (root.writable
+                        || root.hw.gpu_backend === "supergfxd" && ["eco", "standard"].includes(modelData.mode))
+                      focusable: true
+                      bordered: true
+                      opacity: enabled ? 1 : 0.5
+                      onClicked: {
+                        if (root.writable) root.call(["gpu-mode", modelData.mode], true)
+                        else root.call(["gpu-mode", modelData.mode === "eco" ? "integrated" : "hybrid"], false)
+                      }
+                      HoverHandler { id: gpuBtnHover }
+                      PanelToolTip {
+                        visible: gpuBtnHover.hovered
+                        delay: 280
+                        timeout: 20000
+                        width: Style.space(310)
+                        text: root.gpuModeName(modelData.mode) + "\n\n"
+                          + root.gpuModeHint(modelData.mode)
+                          + (modelData.reason ? "\n\n" + modelData.reason : "")
+                      }
+                    }
+                  }
                 }
                 Text {
-                  visible: root.hw.overdrive != null
-                  text: "Overdrive"
+                  width: parent.width
+                  text: (root.hardwareState.gpu_state?.choices ?? []).filter(choice => choice.reason)
+                    .map(choice => root.gpuModeName(choice.mode) + " · " + choice.reason)
+                    .concat(!root.hardwareState.privileged_helper && root.hardwareState.gpu_state?.modes?.includes("optimized")
+                      ? [root.t("optimizedHelperHint")] : []).join("\n")
+                  visible: text !== ""
                   textFormat: Text.PlainText
                   color: Commons.Color.popups.text
-                  opacity: 0.78
+                  opacity: 0.68
                   font.family: Style.font.family
-                  font.pixelSize: Style.font.bodySmall
-                }
-                ToggleSwitch {
-                  visible: root.hw.overdrive != null
-                  checked: root.hw.overdrive === 1
-                  enabled: root.writable
-                  opacity: enabled ? 1 : 0.45
-                  foreground: Commons.Color.popups.text
-                  trackHeight: 18
-                  onToggled: if (root.writable) root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
-                }
-              }
-              ButtonGroup {
-                options: [
-                  { value: "low", label: root.t("lowHz") },
-                  { value: "high", label: root.t("highHz") },
-                  { value: "auto", label: root.t("sourceHz") }
-                ]
-                value: preferences.automaticRefresh ? "auto" : ""
-                onChanged: function(value) {
-                  preferences.automaticRefresh = value === "auto"
-                  root.call(["refresh", value], false)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
                 }
               }
 
-              PanelSeparator { width: parent.width; visible: root.hw.aura === true }
-              PanelSectionHeader {
+              SectionCard {
+                width: parent.width
+                title: root.t("display")
+                hint: root.t("hintDisplay")
+
+                headerRight: [
+                  Text {
+                    visible: root.hw.overdrive != null
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Overdrive"
+                    textFormat: Text.PlainText
+                    color: Commons.Color.popups.text
+                    opacity: 0.78
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                  },
+                  ToggleSwitch {
+                    visible: root.hw.overdrive != null
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: root.hw.overdrive === 1
+                    enabled: root.writable
+                    opacity: enabled ? 1 : 0.45
+                    foreground: Commons.Color.popups.text
+                    trackHeight: 18
+                    onToggled: if (root.writable) root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
+                  },
+                  InfoHint {
+                    visible: root.hw.overdrive != null
+                    anchors.verticalCenter: parent.verticalCenter
+                    title: "Panel Overdrive"
+                    hint: root.t("hintOverdrive")
+                  }
+                ]
+
+                ButtonGroup {
+                  options: [
+                    { value: "low", label: root.t("lowHz") },
+                    { value: "high", label: root.t("highHz") },
+                    { value: "auto", label: root.t("sourceHz") }
+                  ]
+                  value: preferences.automaticRefresh ? "auto" : ""
+                  onChanged: function(value) {
+                    preferences.automaticRefresh = value === "auto"
+                    root.call(["refresh", value], false)
+                  }
+                }
+              }
+
+              SectionCard {
                 width: parent.width
                 visible: root.hw.aura === true
-                foreground: Commons.Color.popups.text
-                text: root.t("keyboardBrightness")
-              }
-              ButtonGroup {
-                visible: root.hw.aura === true
-                value: ["off", "low", "med", "high"][root.hw.keyboard ?? -1] ?? ""
-                options: ["off", "low", "med", "high"].map(value => ({ value, label: root.t(value) }))
-                onChanged: value => root.call(["keyboard", value], false)
+                title: root.t("keyboardBrightness")
+                hint: root.t("hintKeyboardBrightness")
+
+                ButtonGroup {
+                  value: ["off", "low", "med", "high"][root.hw.keyboard ?? -1] ?? ""
+                  options: ["off", "low", "med", "high"].map(value => ({ value, label: root.t(value) }))
+                  onChanged: value => root.call(["keyboard", value], false)
+                }
               }
 
-              PanelSeparator { width: parent.width; visible: root.hw.charge_limit != null }
-              RowLayout {
+              SectionCard {
                 width: parent.width
                 visible: root.hw.charge_limit != null
-                spacing: Style.spacing.sm
+                title: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
+                hint: root.t("hintBatteryCharge")
 
-                PanelSectionHeader {
-                  Layout.fillWidth: true
-                  foreground: Commons.Color.popups.text
-                  text: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
+                headerRight: [
+                  Button {
+                    visible: root.hw.asusctl === true
+                    text: root.t("chargeOnce")
+                    bordered: true
+                    focusable: true
+                    onClicked: root.call(["charge-once"], false)
+                  }
+                ]
+
+                LimitRow {
+                  width: parent.width
+                  label: root.t("charge")
+                  hint: root.t("hintBatteryCharge")
+                  unit: "%"
+                  currentPrefix: root.t("currentValue")
+                  applyLabel: root.applyLabel
+                  limits: root.hw.charge_limit != null ? root.range(root.hw.charge_limit, 40, 100) : null
+                  writable: root.hw.asusctl === true && !actions.running
+                  onApply: value => root.call(["charge", value], false)
                 }
-                Button {
-                  visible: root.hw.asusctl === true
-                  text: root.t("chargeOnce")
-                  bordered: true
-                  focusable: true
-                  onClicked: root.call(["charge-once"], false)
-                }
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("charge")
-                unit: "%"
-                currentPrefix: root.t("currentValue")
-                applyLabel: root.applyLabel
-                limits: root.hw.charge_limit != null ? root.range(root.hw.charge_limit, 40, 100) : null
-                writable: root.hw.asusctl === true && !actions.running
-                onApply: value => root.call(["charge", value], false)
               }
             }
 
@@ -636,11 +661,12 @@ Panel {
               visible: root.tab === "keyboard"
               spacing: Style.spacing.md
 
-              Column {
+              SectionCard {
                 id: auraEffect
-                visible: (root.hw.aura_modes?.length ?? 0) > 0
                 width: parent.width
-                spacing: Style.spacing.sm
+                visible: (root.hw.aura_modes?.length ?? 0) > 0
+                title: root.t("lightingEffect")
+                hint: root.t("hintAuraLighting")
 
                 RowLayout {
                   width: parent.width
@@ -649,7 +675,7 @@ Panel {
                   Dropdown {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 2
-                    label: root.t("lightingEffect")
+                    showLabel: false
                     value: root.effect
                     options: (root.hw.aura_modes ?? []).concat(
                       (root.hw.aura_modes ?? []).includes("static") ? ["temperature", "battery", "power", "gpu"] : []
@@ -660,7 +686,7 @@ Panel {
                     visible: !["static", "pulse", "comet", "flash", "temperature", "battery", "power", "gpu"].includes(root.effect)
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
-                    label: root.t("speedLabel")
+                    showLabel: false
                     value: root.auraSpeed
                     options: [
                       { value: "slow", label: root.t("speedSlow") },
@@ -736,16 +762,12 @@ Panel {
                 }
               }
 
-              Column {
-                visible: (root.hw.aura_zones?.length ?? 0) > 0
+              SectionCard {
                 width: parent.width
-                spacing: Style.spacing.sm
-                PanelSeparator { width: parent.width }
-                PanelSectionHeader {
-                  width: parent.width
-                  foreground: Commons.Color.popups.text
-                  text: root.t("auraZones")
-                }
+                visible: (root.hw.aura_zones?.length ?? 0) > 0
+                title: root.t("auraZones")
+                hint: root.t("hintAuraZones")
+
                 Row {
                   spacing: Style.spacing.sm
                   ButtonGroup {
@@ -779,16 +801,12 @@ Panel {
                 }
               }
 
-              Column {
-                visible: root.hardwareState.privileged_helper === true && auraEffect.visible
+              SectionCard {
                 width: parent.width
-                spacing: Style.spacing.sm
-                PanelSeparator { width: parent.width }
-                PanelSectionHeader {
-                  width: parent.width
-                  foreground: Commons.Color.popups.text
-                  text: root.t("auraProfiles")
-                }
+                visible: root.hardwareState.privileged_helper === true && auraEffect.visible
+                title: root.t("auraProfiles")
+                hint: root.t("hintAuraProfiles")
+
                 RowLayout {
                   width: parent.width
                   spacing: Style.spacing.sm
@@ -846,11 +864,12 @@ Panel {
                 }
               }
 
-              Column {
-                visible: root.hardwareState.privileged_helper === true
+              SectionCard {
                 width: parent.width
-                spacing: Style.spacing.sm
-                PanelSeparator { width: parent.width }
+                visible: root.hardwareState.privileged_helper === true
+                title: root.t("specialKeys")
+                hint: root.t("hintSpecialKeys")
+
                 RowLayout {
                   width: parent.width
                   spacing: Style.spacing.sm
@@ -887,16 +906,11 @@ Panel {
             }
 
             // ===================== POWER AUTO MODES =====================
-            Column {
+            SectionCard {
               width: parent.width
               visible: root.tab === "power"
-              spacing: Style.spacing.sm
-
-              PanelSectionHeader {
-                width: parent.width
-                foreground: Commons.Color.popups.text
-                text: root.t("autoPowerModes")
-              }
+              title: root.t("autoPowerModes")
+              hint: root.t("hintAutoPowerModes")
 
               RowLayout {
                 width: parent.width
@@ -924,8 +938,6 @@ Panel {
                   onChanged: value => root.assignMode((root.catalog.modes ?? []).find(m => m.id === Number(value)), "battery")
                 }
               }
-
-              PanelSeparator { width: parent.width }
             }
 
             // ===================== SHARED MODE EDITOR (FANS / POWER) =====================
@@ -958,20 +970,16 @@ Panel {
             }
 
             // ===================== SYSTEM CPU FREQ & GPU LIMITS (POWER TAB) =====================
-            Column {
+            SectionCard {
               width: parent.width
-              visible: root.tab === "power"
-              spacing: Style.spacing.md
+              visible: root.tab === "power" && root.hardwareState.frequency != null
+              title: root.t("systemCpuFreq")
+              hint: root.t("hintSystemCpuFreq")
 
-              PanelSeparator { width: parent.width }
-              PanelSectionHeader {
-                width: parent.width
-                foreground: Commons.Color.popups.text
-                text: root.t("systemCpuFreq")
-              }
               LimitRow {
                 width: parent.width
                 label: root.t("frequency")
+                hint: root.t("hintSystemCpuFreq")
                 unit: "MHz"
                 currentPrefix: root.t("currentValue")
                 keyboardStep: 25
@@ -981,19 +989,15 @@ Panel {
                 writable: !actions.running && (!root.hardwareState.frequency_requires_root || root.writable)
                 onApply: value => root.call(["frequency", value], root.hardwareState.frequency_requires_root === true)
               }
+            }
 
-              PanelSeparator { width: parent.width; visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null }
+            SectionCard {
+              width: parent.width
+              visible: root.tab === "power" && (root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null)
+              title: root.t("graphicsReadings")
+              hint: root.t("hintRtxLimits")
 
-              RowLayout {
-                width: parent.width
-                visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null
-                spacing: Style.spacing.sm
-
-                PanelSectionHeader {
-                  Layout.fillWidth: true
-                  foreground: Commons.Color.popups.text
-                  text: root.t("graphicsReadings")
-                }
+              headerRight: [
                 Button {
                   visible: root.hardwareState.gpu_available === true
                   text: root.t("readGpu")
@@ -1002,7 +1006,8 @@ Panel {
                   enabled: !actions.running
                   onClicked: root.call(["gpu"], false)
                 }
-              }
+              ]
+
               Rectangle {
                 width: parent.width
                 visible: root.gpu.name !== undefined
@@ -1030,6 +1035,7 @@ Panel {
               LimitRow {
                 width: parent.width
                 label: root.t("gpu-power")
+                hint: root.t("hintRtxLimits")
                 unit: "W"
                 currentPrefix: root.t("currentValue")
                 applyLabel: root.applyLabel
@@ -1040,6 +1046,7 @@ Panel {
               LimitRow {
                 width: parent.width
                 label: root.t("gpu-clock")
+                hint: root.t("hintGpuClock")
                 unit: "MHz"
                 currentPrefix: root.t("currentValue")
                 keyboardStep: 15
@@ -1071,6 +1078,7 @@ Panel {
               LimitRow {
                 width: parent.width
                 label: root.t("dynamic-boost")
+                hint: root.t("hintDynamicBoost")
                 unit: "W"
                 currentPrefix: root.t("currentValue")
                 applyLabel: root.applyLabel
@@ -1081,6 +1089,7 @@ Panel {
               LimitRow {
                 width: parent.width
                 label: root.t("gpu-temperature")
+                hint: root.t("hintGpuTemp")
                 unit: "°C"
                 currentPrefix: root.t("currentValue")
                 applyLabel: root.applyLabel

@@ -106,123 +106,108 @@ Column {
     root.command(["mode-update", root.selectedMode, JSON.stringify(next)], true)
   }
 
-  PanelSectionHeader {
+  // ===================== MODE SELECTOR CARD =====================
+  SectionCard {
     width: parent.width
-    foreground: Commons.Color.popups.text
-    text: root.t("performanceModes")
-  }
+    title: root.t("performanceModes")
+    hint: root.t("hintPerformanceModes")
 
-  Flow {
-    width: parent.width
-    spacing: Style.spacing.xs
-    Repeater {
-      model: root.catalog?.modes ?? []
-      delegate: Button {
-        required property var modelData
-        text: modelData.name
-        selected: modelData.id === root.selectedMode
-        bordered: true
-        focusable: true
-        enabled: !root.busy
-        onClicked: root.selectMode(modelData.id)
+    Flow {
+      width: parent.width
+      spacing: Style.spacing.xs
+      Repeater {
+        model: root.catalog?.modes ?? []
+        delegate: Button {
+          required property var modelData
+          text: modelData.name
+          selected: modelData.id === root.selectedMode
+          bordered: true
+          focusable: true
+          enabled: !root.busy
+          onClicked: root.selectMode(modelData.id)
+        }
       }
     }
-  }
 
-  Text {
-    width: parent.width
-    visible: root.hasMode && root.builtin
-    text: root.t("builtinReadOnly")
-    textFormat: Text.PlainText
-    wrapMode: Text.Wrap
-    color: Commons.Color.popups.text
-    opacity: 0.72
-    font.family: Style.font.family
-    font.pixelSize: Style.font.bodySmall
-  }
-
-  RowLayout {
-    width: parent.width
-    visible: root.hasMode
-    spacing: Style.spacing.sm
-    TextField {
-      id: newName
-      Layout.fillWidth: true
-      placeholderText: root.t("newModeName")
-      Accessible.name: placeholderText
-      maximumLength: 40
-      enabled: root.writable && !root.busy && !root.dirty
-      onAccepted: root.addMode()
+    Text {
+      width: parent.width
+      visible: root.hasMode && root.builtin
+      text: root.t("builtinReadOnly")
+      textFormat: Text.PlainText
+      wrapMode: Text.Wrap
+      color: Commons.Color.popups.text
+      opacity: 0.72
+      font.family: Style.font.family
+      font.pixelSize: Style.font.bodySmall
     }
-    Button {
-      id: addButton
-      text: root.t("addCopy")
-      bordered: true
-      focusable: true
-      enabled: newName.enabled && newName.text.trim() !== ""
-      onClicked: root.addMode()
-    }
-  }
-
-  RowLayout {
-    width: parent.width
-    visible: root.hasMode && !root.builtin
-    spacing: Style.spacing.sm
-    TextField {
-      id: renameField
-      Layout.fillWidth: true
-      text: root.detail?.mode?.name ?? ""
-      Accessible.name: root.t("renameMode")
-      placeholderText: root.t("modeName")
-      maximumLength: 40
-      enabled: root.editable
-      onTextEdited: if (text.trim() !== "") root.stage("name", text.trim())
-    }
-    PanelActionButton {
-      iconText: "󰆴"
-      tooltipText: root.t("deleteMode")
-      bordered: true
-      focusable: true
-      enabled: root.editable
-      onClicked: root.command(["mode-remove", root.selectedMode], true)
-    }
-  }
-
-  // ===================== FANS SECTION =====================
-  Column {
-    width: parent.width
-    visible: root.section === "fans"
-    spacing: Style.spacing.md
-
-    PanelSeparator { width: parent.width }
 
     RowLayout {
       width: parent.width
-      visible: (root.hardware.laptop?.fans?.length ?? 0) > 0
+      visible: root.hasMode
       spacing: Style.spacing.sm
-
-      PanelSectionHeader {
+      TextField {
+        id: newName
         Layout.fillWidth: true
-        foreground: Commons.Color.popups.text
-        text: root.t("fanControl")
+        placeholderText: root.t("newModeName")
+        Accessible.name: placeholderText
+        maximumLength: 40
+        enabled: root.writable && !root.busy && !root.dirty
+        onAccepted: root.addMode()
       }
-      Text {
-        text: root.t("applyCustomFans")
-        textFormat: Text.PlainText
-        color: Commons.Color.popups.text
-        opacity: 0.78
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
+      Button {
+        id: addButton
+        text: root.t("addCopy")
+        bordered: true
+        focusable: true
+        enabled: newName.enabled && newName.text.trim() !== ""
+        onClicked: root.addMode()
       }
+    }
+
+    RowLayout {
+      width: parent.width
+      visible: root.hasMode && !root.builtin
+      spacing: Style.spacing.sm
+      TextField {
+        id: renameField
+        Layout.fillWidth: true
+        text: root.detail?.mode?.name ?? ""
+        Accessible.name: root.t("renameMode")
+        placeholderText: root.t("modeName")
+        maximumLength: 40
+        enabled: root.editable
+        onTextEdited: if (text.trim() !== "") root.stage("name", text.trim())
+      }
+      PanelActionButton {
+        iconText: "󰆴"
+        tooltipText: root.t("deleteMode")
+        bordered: true
+        focusable: true
+        enabled: root.editable
+        onClicked: root.command(["mode-remove", root.selectedMode], true)
+      }
+    }
+  }
+
+  // ===================== FANS CARD =====================
+  SectionCard {
+    width: parent.width
+    visible: root.section === "fans" && (root.hardware.laptop?.fans?.length ?? 0) > 0
+    title: root.t("fanControl")
+    hint: root.t("hintFanControl")
+
+    headerRight: [
       ToggleSwitch {
+        anchors.verticalCenter: parent.verticalCenter
         checked: root.mode.fans_apply === true
         enabled: root.editable
         opacity: enabled ? 1 : 0.45
         foreground: Commons.Color.popups.text
         trackHeight: 18
         onToggled: if (root.editable) root.stage("fans_apply", !root.mode.fans_apply)
-      }
+      },
       PanelActionButton {
+        anchors.verticalCenter: parent.verticalCenter
         iconText: "󰑐"
         tooltipText: root.t("factoryCurve")
         bordered: true
@@ -230,13 +215,13 @@ Column {
         enabled: root.editable
         onClicked: root.command(["mode-factory", root.selectedMode, "firmware"], true)
       }
-    }
+    ]
 
     Repeater {
       model: root.hardware.laptop?.fans ?? []
       delegate: FanCurve {
         required property string modelData
-        width: root.width
+        width: parent.width
         title: modelData === "mid" ? root.t("midFanLabel")
           : modelData === "gpu" ? root.t("gpuFanLabel") : root.t("cpuFanLabel")
         curve: root.stagedCurves[modelData] ?? root.curves[modelData]
@@ -249,13 +234,12 @@ Column {
     }
   }
 
-  // ===================== POWER SECTION =====================
-  Column {
+  // ===================== CPU POLICY & THERMAL CARD =====================
+  SectionCard {
     width: parent.width
     visible: root.section === "power"
-    spacing: Style.spacing.md
-
-    PanelSeparator { width: parent.width }
+    title: root.t("cpuTuning")
+    hint: root.t("hintCpuTuning")
 
     Rectangle {
       width: parent.width
@@ -330,6 +314,7 @@ Column {
     LimitRow {
       width: parent.width
       label: root.t("thermal-target")
+      hint: root.t("hintThermalTarget")
       unit: "°C"
       currentPrefix: root.t("currentValue")
       hasCurrent: (root.mode.cpu_temp ?? 96) < 96
@@ -354,6 +339,7 @@ Column {
     LimitRow {
       width: parent.width
       label: root.t("sustainedFloor")
+      hint: root.t("hintSustainedFloor")
       unit: "W"
       currentPrefix: root.t("currentValue")
       hasCurrent: root.mode.cpu_temp_floor_w != null
@@ -367,6 +353,7 @@ Column {
     LimitRow {
       width: parent.width
       label: root.t("gpu-temperature")
+      hint: root.t("hintGpuTemp")
       unit: "°C"
       currentPrefix: root.t("currentValue")
       limits: root.limits("nv_temp_target")
@@ -374,19 +361,18 @@ Column {
       stageOnly: true
       onEdited: value => root.stagePower("nv_temp_target", value)
     }
+  }
 
-    PanelSeparator { width: parent.width }
+  // ===================== POWER LIMITS CARD =====================
+  SectionCard {
+    width: parent.width
+    visible: root.section === "power"
+    title: root.t("cpuGpuLimits")
+    hint: root.t("hintPowerLimits")
 
-    RowLayout {
-      width: parent.width
-      spacing: Style.spacing.sm
-
-      PanelSectionHeader {
-        Layout.fillWidth: true
-        foreground: Commons.Color.popups.text
-        text: root.t("cpuGpuLimits")
-      }
+    headerRight: [
       ToggleSwitch {
+        anchors.verticalCenter: parent.verticalCenter
         checked: root.mode.power_apply === true
         enabled: root.editable
         opacity: enabled ? 1 : 0.45
@@ -394,7 +380,7 @@ Column {
         trackHeight: 18
         onToggled: if (root.editable) root.stage("power_apply", !root.mode.power_apply)
       }
-    }
+    ]
 
     ButtonGroup {
       visible: root.mode.power_apply === true
@@ -409,15 +395,19 @@ Column {
 
     Repeater {
       model: [
-        ["ppt_pl1_spl", root.t("pptSpl")], ["ppt_pl2_sppt", root.t("pptSppt")],
-        ["ppt_pl3_fppt", root.t("pptFppt")], ["ppt_apu_sppt", root.t("apu-ppt")],
-        ["ppt_platform_sppt", root.t("platform-ppt")], ["nv_dynamic_boost", root.t("nvDynamicBoost")]
+        ["ppt_pl1_spl", root.t("pptSpl"), root.t("hintPptSpl")],
+        ["ppt_pl2_sppt", root.t("pptSppt"), root.t("hintPptSppt")],
+        ["ppt_pl3_fppt", root.t("pptFppt"), root.t("hintPptFppt")],
+        ["ppt_apu_sppt", root.t("apu-ppt"), root.t("hintPowerLimits")],
+        ["ppt_platform_sppt", root.t("platform-ppt"), root.t("hintPowerLimits")],
+        ["nv_dynamic_boost", root.t("nvDynamicBoost"), root.t("hintDynamicBoost")]
       ]
       delegate: LimitRow {
         required property var modelData
-        width: root.width
+        width: parent.width
         visible: root.mode.power_apply === true && root.limits(modelData[0]) != null
         label: modelData[1]
+        hint: modelData[2]
         unit: "W"
         currentPrefix: root.t("currentValue")
         limits: root.limits(modelData[0])

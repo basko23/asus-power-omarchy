@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ASUS Power for Omarchy</vendor>
+  <action id="io.github.basko23.asus-power.helper">
+    <description>Run ASUS Power hardware controller</description>
+    <message>Authentication is required to adjust ASUS laptop power, fan, or GPU settings.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/asus-power-omarchy</annotate>
+  </action>
+</policyconfig>

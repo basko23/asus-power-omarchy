@@ -11,7 +11,7 @@ case "${1:-user}" in
   user)
     cargo build --release --locked
     install -Dm755 "$binary" "$local_bin"
-    for file in manifest.json Panel.qml LimitRow.qml FanCurve.qml ModeEditor.qml InlineChoices.qml i18n/en.json i18n/ru.json; do
+    for file in manifest.json Panel.qml LimitRow.qml FanCurve.qml ModeEditor.qml InlineChoices.qml SectionCard.qml InfoHint.qml i18n/en.json i18n/ru.json; do
       install -Dm644 "$file" "$plugin/$file"
     done
     omarchy plugin validate "$plugin"
@@ -21,6 +21,8 @@ case "${1:-user}" in
     test -x "$binary"
     sudo install -Dm755 "$binary" /usr/local/bin/asus-power-omarchy
     sudo install -Dm644 asus-power-omarchy.service /etc/systemd/system/asus-power-omarchy.service
+    sudo install -Dm644 polkit/io.github.basko23.asus-power.policy /usr/share/polkit-1/actions/io.github.basko23.asus-power.policy
+    sudo install -Dm644 polkit/50-asus-power-omarchy.rules /etc/polkit-1/rules.d/50-asus-power-omarchy.rules
     sudo systemctl daemon-reload
     sudo systemctl enable --now asus-power-omarchy.service
     ;;
