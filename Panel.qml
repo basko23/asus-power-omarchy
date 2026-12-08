@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls as QQC
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
@@ -18,9 +17,10 @@ Panel {
     function open(): void { root.open() }
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
+    function overview(): void { root.changePage("main"); root.open() }
     function fans(): void { root.changePage("fans"); root.open() }
     function power(): void { root.changePage("power"); root.open() }
-    function overview(): void { root.changePage("main"); root.open() }
+    function keyboard(): void { root.changePage("keyboard"); root.open() }
   }
   implicitWidth: barButton.implicitWidth
   implicitHeight: barButton.implicitHeight
@@ -56,11 +56,10 @@ Panel {
   property var operationArgs: []
   property bool failed: false
   property bool rootAction: false
-  property string fan: "cpu"
-  property string fanProfile: "quiet"
   property string effect: "static"
   property string auraSpeed: "normal"
   property string auraZone: "1"
+
   PersistentProperties {
     id: preferences
     reloadableId: "asus.power.preferences"
@@ -74,18 +73,34 @@ Panel {
         root.call(["refresh", "auto"], false)
     }
   }
+
   readonly property var hw: hardwareState.laptop ?? ({})
   readonly property string applyLabel: strings.t("apply")
+  readonly property string activeModeName: {
+    const modes = catalog.modes ?? []
+    const found = modes.find(m => m.id === catalog.mode)
+    return found ? found.name : ""
+  }
+  readonly property string activeGpuMode: hardwareState.gpu_state?.target ?? hardwareState.gpu_state?.mode ?? ""
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
   function t(key) { return strings.t(key) }
+  function plain(text) {
+    return String(text ?? "").replace(/[<>&]/g, "")
+  }
   function reading(value, digits) {
-    return Number(value).toLocaleString(Qt.locale("en_US"), "f", digits ?? 0)
+    return Commons.I18n.formatNumber(Number(value), digits ?? 0)
+  }
+  function hexColor(text, fallback) {
+    const clean = String(text ?? "").trim().replace(/^#/, "")
+    return /^[0-9a-fA-F]{6}$/.test(clean) ? ("#" + clean) : fallback
   }
   function show(key, error, details) {
     statusKey = key
     output = String(details || "").trim().slice(0, key === "fanInfo" ? 1400 : 360)
     failed = error
+    if (key === "done" && !error) statusClearTimer.restart()
+    else statusClearTimer.stop()
   }
   function refresh() {
     if (!statusRead.running) statusRead.running = true
@@ -110,11 +125,9 @@ Panel {
       if (profile) call(["profile", selectedSource === "current" ? "autodetect" : selectedSource, profile], false)
     }
   }
-
   function gpuModeName(mode) {
     return ({ eco: "Eco", standard: "Standard", optimized: "Optimized", ultimate: "Ultimate", smart: "Smart" })[mode] ?? mode
   }
-
   function range(value, min, max) {
     return { current: value, min: min, max: max }
   }
@@ -129,9 +142,20 @@ Panel {
   }
 
   Timer {
-    running: root.opened
+    id: statusClearTimer
+    interval: 3500
+    onTriggered: {
+      if (root.statusKey === "done" && !root.failed) {
+        root.statusKey = ""
+        root.output = ""
+      }
+    }
+  }
+
+  Timer {
+    running: root.opened && !actions.running
     repeat: true
-    interval: 2000
+    interval: 2500
     onTriggered: root.refresh()
   }
 
@@ -223,7 +247,7 @@ Panel {
         } else if (root.operation === "fan-info") {
           root.show("fanInfo", false, result.text)
         } else {
-          root.show("done", false, ["gpu-mode", "gpu-mode", "gpu-engine"].includes(root.operation) ? result.text : "")
+          root.show("done", false, ["gpu-mode", "gpu-engine"].includes(root.operation) ? result.text : "")
           if (root.operation === "mode-remove") root.editId = 0
           if (root.operation === "mode-select" && !shareMode.running) {
             shareMode.command = [root.localTool, "mode-share", String(root.operationArgs[1]), root.operationArgs[2] ?? "current"]
@@ -243,7 +267,13 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.icon
-    tooltipText: root.t("title")
+    tooltipText: {
+      let parts = [root.t("title")]
+      if (root.activeModeName !== "") parts.push(root.plain(root.activeModeName))
+      if (root.hardwareState.cpu_temp != null) parts.push(root.reading(root.hardwareState.cpu_temp) + " °C")
+      if (root.activeGpuMode !== "") parts.push("GPU: " + root.plain(root.gpuModeName(root.activeGpuMode)))
+      return parts.join(" · ")
+    }
     onPressed: function(button) {
       if (button === Qt.LeftButton) root.toggle()
       else if (button === Qt.RightButton) {
@@ -253,14 +283,45 @@ Panel {
     }
   }
 
-  component SectionTitle: Text {
-    width: parent.width
-    topPadding: Style.spacing.md
-    color: Commons.Color.popups.text
-    font.family: Style.font.family
-    font.pixelSize: Style.font.subtitle
-    font.bold: true
-    textFormat: Text.PlainText
+  component MetricTile: Rectangle {
+    property string label: ""
+    property string value: ""
+    property bool accentValue: false
+    Layout.fillWidth: true
+    Layout.preferredWidth: 1
+    implicitHeight: tileColumn.implicitHeight + Style.spacing.sm * 2
+    radius: Style.radii.sm
+    color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
+    border.width: 1
+    border.color: Style.borderFor(Commons.Color.popups.text)
+
+    ColumnLayout {
+      id: tileColumn
+      anchors.fill: parent
+      anchors.margins: Style.spacing.sm
+      spacing: 2
+
+      Text {
+        Layout.fillWidth: true
+        text: parent.parent.label
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: Commons.Color.popups.text
+        opacity: 0.72
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+      Text {
+        Layout.fillWidth: true
+        text: parent.parent.value
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: parent.parent.accentValue ? Commons.Color.accent : Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+        font.bold: true
+      }
+    }
   }
 
   KeyboardPanel {
@@ -271,14 +332,14 @@ Panel {
     open: root.opened
     yielding: root.rootAction && actions.running
     focusTarget: popout.loadedContent
-    contentWidth: popout.fittedContentWidth(Style.space(485))
-    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(640))
+    contentWidth: popout.fittedContentWidth(Style.space(500))
+    contentHeight: popout.fittedContentHeight(popout.loadedContentHeight, Style.space(650))
 
     content: FocusScope {
       property bool editingMode: editor.dirty
       anchors.fill: parent
       implicitHeight: header.implicitHeight + stack.implicitHeight
-        + (feedback.visible ? feedback.implicitHeight + frame.spacing : 0)
+        + (feedbackBanner.visible ? feedbackBanner.implicitHeight + frame.spacing : 0)
         + (editorFooter.visible ? editorFooter.implicitHeight + frame.spacing : 0) + frame.spacing
       Keys.priority: Keys.AfterItem
       Keys.onEscapePressed: root.close()
@@ -286,19 +347,19 @@ Panel {
       ColumnLayout {
         id: frame
         anchors.fill: parent
-        spacing: Style.spacing.lg
+        spacing: Style.spacing.md
 
         ColumnLayout {
           id: header
           Layout.fillWidth: true
-          spacing: Style.spacing.lg
+          spacing: Style.spacing.md
 
           PanelHero {
             Layout.fillWidth: true
             foreground: Commons.Color.popups.text
             title: root.t("title")
             meta: (root.hw.model ?? "").replace(/\b([A-Z0-9]+)_\1$/i, "$1")
-            metaOpacity: 0.9
+            metaOpacity: 0.85
             iconComponent: Component {
               Text {
                 text: root.icon
@@ -321,13 +382,14 @@ Panel {
 
           RowLayout {
             Layout.fillWidth: true
-            spacing: Style.spacing.sm
+            spacing: Style.spacing.xs
 
             Repeater {
               model: [
-                { id: "main", label: "Overview" },
-                { id: "fans", label: "Fans" },
-                { id: "power", label: "Power" }
+                { id: "main", label: root.t("tabOverview") },
+                { id: "fans", label: root.t("tabFans") },
+                { id: "power", label: root.t("tabPower") },
+                { id: "keyboard", label: root.t("tabKeyboard") }
               ]
               delegate: Button {
                 required property var modelData
@@ -357,19 +419,52 @@ Panel {
           clip: true
           boundsBehavior: Flickable.StopAtBounds
           flickableDirection: Flickable.VerticalFlick
-          QQC.ScrollBar.vertical: QQC.ScrollBar { policy: QQC.ScrollBar.AsNeeded }
+
+          WheelScroll { flickable: scroll }
 
           Column {
             id: stack
-            width: Math.max(0, scroll.width - Style.space(10))
-            spacing: Style.spacing.lg
+            width: scroll.width
+            spacing: Style.spacing.md
 
+            // ===================== OVERVIEW TAB =====================
             Column {
               width: parent.width
               visible: root.tab === "main"
-              spacing: Style.spacing.lg
+              spacing: Style.spacing.md
 
-              SectionTitle { text: "Performance mode" }
+              RowLayout {
+                width: parent.width
+                spacing: Style.spacing.sm
+
+                MetricTile {
+                  label: root.hw.ac === false ? root.t("battery") : root.t("ac")
+                  value: root.hw.battery != null ? root.reading(root.hw.battery) + "%" : (root.hw.ac === false ? root.t("battery") : root.t("ac"))
+                  accentValue: root.hw.ac === true
+                }
+                MetricTile {
+                  visible: root.hardwareState.cpu_temp != null
+                  label: "CPU"
+                  value: root.reading(root.hardwareState.cpu_temp) + " °C"
+                  accentValue: (root.hardwareState.cpu_temp ?? 0) >= 80
+                }
+                MetricTile {
+                  visible: root.hw.fan_rpms?.cpu != null
+                  label: root.t("cpuFanLabel")
+                  value: root.reading(root.hw.fan_rpms?.cpu ?? 0) + " RPM"
+                }
+                MetricTile {
+                  visible: root.hw.fan_rpms?.gpu != null
+                  label: root.t("gpuFanLabel")
+                  value: root.reading(root.hw.fan_rpms?.gpu ?? 0) + " RPM"
+                }
+              }
+
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: root.t("performanceMode")
+              }
               Flow {
                 width: parent.width
                 spacing: Style.spacing.sm
@@ -386,20 +481,14 @@ Panel {
                   }
                 }
               }
-              Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                text: (root.hw.ac === false ? "Battery" : "AC power")
-                  + (root.hardwareState.cpu_temp == null ? "" : "  ·  " + root.reading(root.hardwareState.cpu_temp) + " °C")
-                  + (root.hw.fan_rpms?.cpu == null ? "" : "  ·  CPU " + root.reading(root.hw.fan_rpms.cpu) + " RPM")
-                  + (root.hw.fan_rpms?.gpu == null ? "" : "  ·  GPU " + root.reading(root.hw.fan_rpms.gpu) + " RPM")
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                wrapMode: Text.Wrap
-              }
+
               PanelSeparator { width: parent.width }
-              SectionTitle { text: "GPU mode" }
+
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: root.t("gpuMode")
+              }
               Flow {
                 width: parent.width
                 spacing: Style.spacing.sm
@@ -408,12 +497,12 @@ Panel {
                   delegate: Button {
                     required property var modelData
                     text: root.gpuModeName(modelData.mode)
-                    selected: (root.hardwareState.gpu_state?.target ?? root.hardwareState.gpu_state?.mode) === modelData.mode
+                    selected: root.activeGpuMode === modelData.mode
                     enabled: modelData.available && (root.writable
                       || root.hw.gpu_backend === "supergfxd" && ["eco", "standard"].includes(modelData.mode))
                     focusable: true
                     bordered: true
-                    opacity: enabled ? 1 : 0.6
+                    opacity: enabled ? 1 : 0.55
                     onClicked: {
                       if (root.writable) root.call(["gpu-mode", modelData.mode], true)
                       else root.call(["gpu-mode", modelData.mode === "eco" ? "integrated" : "hybrid"], false)
@@ -426,20 +515,20 @@ Panel {
                 text: (root.hardwareState.gpu_state?.choices ?? []).filter(choice => choice.reason)
                   .map(choice => root.gpuModeName(choice.mode) + " · " + choice.reason)
                   .concat(!root.hardwareState.privileged_helper && root.hardwareState.gpu_state?.modes?.includes("optimized")
-                    ? ["Optimized · Requires the system helper."] : []).join("\n")
+                    ? [root.t("optimizedHelperHint")] : []).join("\n")
                 visible: text !== ""
                 textFormat: Text.PlainText
                 color: Commons.Color.popups.text
+                opacity: 0.72
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall
                 wrapMode: Text.Wrap
               }
-              Text {
-                textFormat: Text.PlainText
-                text: "GPU engine"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
+
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: root.t("gpuEngine")
               }
               ButtonGroup {
                 value: root.hardwareState.gpu_state?.engine ?? ""
@@ -449,8 +538,14 @@ Panel {
                 enabled: root.writable
                 onChanged: value => root.call(["gpu-engine", value], true)
               }
+
               PanelSeparator { width: parent.width }
-              SectionTitle { text: root.t("display") }
+
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: root.t("display")
+              }
               ButtonGroup {
                 options: [
                   { value: "low", label: root.t("lowHz") },
@@ -467,29 +562,145 @@ Panel {
                 visible: root.hw.overdrive != null
                 text: root.t(root.hw.overdrive === 1 ? "overdriveOff" : "overdriveOn")
                 focusable: true
+                bordered: true
+                selected: root.hw.overdrive === 1
                 enabled: root.writable
                 onClicked: root.call(["overdrive", root.hw.overdrive === 1 ? 0 : 1], true)
               }
-                          PanelSeparator { width: parent.width; visible: root.hw.aura === true }
-              SectionTitle { text: "Keyboard"; visible: root.hw.aura === true }
+
+              PanelSeparator { width: parent.width; visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null }
+
+              PanelSectionHeader {
+                width: parent.width
+                visible: root.hardwareState.gpu_available === true || root.hw.dynamic_boost != null || root.hw.gpu_temp_target != null
+                foreground: Commons.Color.popups.text
+                text: root.t("graphicsReadings")
+              }
+              Button {
+                visible: root.hardwareState.gpu_available === true
+                text: root.t("readGpu")
+                focusable: true
+                bordered: true
+                enabled: !actions.running
+                onClicked: root.call(["gpu"], false)
+              }
+              Rectangle {
+                width: parent.width
+                visible: root.gpu.name !== undefined
+                implicitHeight: gpuReadout.implicitHeight + Style.spacing.md * 2
+                radius: Style.radii.sm
+                color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
+                border.width: 1
+                border.color: Style.borderFor(Commons.Color.popups.text)
+
+                Text {
+                  id: gpuReadout
+                  anchors.fill: parent
+                  anchors.margins: Style.spacing.md
+                  textFormat: Text.PlainText
+                  text: (root.gpu.name ?? "") + "\n" + root.t("gpuReadings")
+                    .arg(root.gpu.power == null ? "—" : root.reading(root.gpu.power, 1))
+                    .arg(root.gpu.temperature == null ? "—" : root.reading(root.gpu.temperature))
+                    .arg(root.gpu.clock == null ? "—" : root.reading(root.gpu.clock))
+                  wrapMode: Text.Wrap
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                }
+              }
+              LimitRow {
+                width: parent.width
+                label: root.t("gpu-power")
+                unit: "W"
+                currentPrefix: root.t("currentValue")
+                applyLabel: root.applyLabel
+                limits: root.gpu.power_range
+                writable: root.writable
+                onApply: value => root.call(["gpu-power", value], true)
+              }
+              LimitRow {
+                width: parent.width
+                label: root.t("gpu-clock")
+                unit: "MHz"
+                currentPrefix: root.t("currentValue")
+                keyboardStep: 15
+                allowUnchanged: true
+                applyLabel: root.applyLabel
+                limits: root.gpu.clock_range
+                writable: root.writable
+                onApply: value => root.call(["gpu-clock", 210, value], true)
+              }
+              Flow {
+                width: parent.width
+                visible: root.gpu.name !== undefined
+                spacing: Style.spacing.sm
+                Button {
+                  text: root.t("resetPower")
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable && root.gpu.default_limit != null
+                  onClicked: root.call(["gpu-power-reset"], true)
+                }
+                Button {
+                  text: root.t("resetClock")
+                  bordered: true
+                  focusable: true
+                  enabled: root.writable
+                  onClicked: root.call(["gpu-clock-reset"], true)
+                }
+              }
+              LimitRow {
+                width: parent.width
+                label: root.t("dynamic-boost")
+                unit: "W"
+                currentPrefix: root.t("currentValue")
+                applyLabel: root.applyLabel
+                limits: root.hw.dynamic_boost
+                writable: root.writable
+                onApply: value => root.call(["dynamic-boost", value], true)
+              }
+              LimitRow {
+                width: parent.width
+                label: root.t("gpu-temperature")
+                unit: "°C"
+                currentPrefix: root.t("currentValue")
+                applyLabel: root.applyLabel
+                limits: root.hw.gpu_temp_target
+                writable: root.writable
+                onApply: value => root.call(["gpu-temperature", value], true)
+              }
+            }
+
+            // ===================== KEYBOARD TAB =====================
+            Column {
+              width: parent.width
+              visible: root.tab === "keyboard"
+              spacing: Style.spacing.md
+
+              PanelSectionHeader {
+                width: parent.width
+                visible: root.hw.aura === true
+                foreground: Commons.Color.popups.text
+                text: root.t("keyboardBrightness")
+              }
               ButtonGroup {
                 visible: root.hw.aura === true
                 value: ["off", "low", "med", "high"][root.hw.keyboard ?? -1] ?? ""
                 options: ["off", "low", "med", "high"].map(value => ({ value, label: root.t(value) }))
                 onChanged: value => root.call(["keyboard", value], false)
               }
+
               Column {
                 id: auraEffect
                 visible: (root.hw.aura_modes?.length ?? 0) > 0
                 width: parent.width
                 spacing: Style.spacing.sm
 
-                Text {
-                  text: "Lighting effect"
-                  textFormat: Text.PlainText
-                  color: Commons.Color.popups.text
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
+                PanelSeparator { width: parent.width }
+                PanelSectionHeader {
+                  width: parent.width
+                  foreground: Commons.Color.popups.text
+                  text: root.t("lightingEffect")
                 }
                 InlineChoices {
                   width: parent.width
@@ -500,30 +711,58 @@ Panel {
                   onChosen: value => root.effect = value
                 }
               }
+
               ButtonGroup {
                 visible: auraEffect.visible && !["static", "pulse", "comet", "flash", "temperature", "battery", "power", "gpu"].includes(root.effect)
                 value: root.auraSpeed
                 options: [
-                  { value: "slow", label: "Slow" },
-                  { value: "normal", label: "Normal" },
-                  { value: "fast", label: "Fast" }
+                  { value: "slow", label: root.t("speedSlow") },
+                  { value: "normal", label: root.t("speedNormal") },
+                  { value: "fast", label: root.t("speedFast") }
                 ]
                 onChanged: value => root.auraSpeed = value
               }
-              Row {
+
+              Flow {
+                width: parent.width
                 visible: auraEffect.visible
-                spacing: Style.spacing.md
-                TextField {
-                  id: colorOne
-                  width: Style.space(92)
-                  placeholderText: "44BAFF"
+                spacing: Style.spacing.sm
+
+                Row {
+                  spacing: Style.spacing.xs
                   visible: !["rainbow-cycle", "rainbow-wave", "rain", "temperature", "battery", "power", "gpu"].includes(root.effect)
+                  Rectangle {
+                    width: Style.space(28)
+                    height: Style.space(28)
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: Style.radii.sm
+                    color: root.hexColor(colorOne.text, "#44BAFF")
+                    border.width: 1
+                    border.color: Style.borderFor(Commons.Color.popups.text)
+                  }
+                  TextField {
+                    id: colorOne
+                    width: Style.space(92)
+                    placeholderText: "44BAFF"
+                  }
                 }
-                TextField {
-                  id: colorTwo
-                  width: Style.space(92)
-                  placeholderText: "FFD044"
+                Row {
+                  spacing: Style.spacing.xs
                   visible: ["breathe", "stars"].includes(root.effect)
+                  Rectangle {
+                    width: Style.space(28)
+                    height: Style.space(28)
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: Style.radii.sm
+                    color: root.hexColor(colorTwo.text, "#FFD044")
+                    border.width: 1
+                    border.color: Style.borderFor(Commons.Color.popups.text)
+                  }
+                  TextField {
+                    id: colorTwo
+                    width: Style.space(92)
+                    placeholderText: "FFD044"
+                  }
                 }
                 Button {
                   text: root.applyLabel
@@ -543,14 +782,22 @@ Panel {
                 Button {
                   visible: root.hardwareState.privileged_helper === true
                   text: root.t("auraManual")
+                  bordered: true
                   focusable: true
                   onClicked: root.call(["aura-auto", "off"], true)
                 }
               }
+
               Column {
                 visible: (root.hw.aura_zones?.length ?? 0) > 0
-                spacing: Style.spacing.md
-                SectionTitle { text: root.t("auraZones") }
+                width: parent.width
+                spacing: Style.spacing.sm
+                PanelSeparator { width: parent.width }
+                PanelSectionHeader {
+                  width: parent.width
+                  foreground: Commons.Color.popups.text
+                  text: root.t("auraZones")
+                }
                 ButtonGroup {
                   value: root.auraZone
                   options: (root.hw.aura_zones ?? []).map(zone => ({
@@ -559,7 +806,16 @@ Panel {
                   onChanged: value => root.auraZone = value
                 }
                 Row {
-                  spacing: Style.spacing.md
+                  spacing: Style.spacing.sm
+                  Rectangle {
+                    width: Style.space(28)
+                    height: Style.space(28)
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: Style.radii.sm
+                    color: root.hexColor(zoneColor.text, "#44BAFF")
+                    border.width: 1
+                    border.color: Style.borderFor(Commons.Color.popups.text)
+                  }
                   TextField {
                     id: zoneColor
                     width: Style.space(102)
@@ -574,56 +830,16 @@ Panel {
                   }
                 }
               }
-              Column {
-                visible: root.hardwareState.privileged_helper === true
-                width: parent.width
-                spacing: Style.spacing.sm
-                Text {
-                  text: root.t("rogKey")
-                  textFormat: Text.PlainText
-                  color: Commons.Color.popups.text
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
-                }
-                InlineChoices {
-                  width: parent.width
-                  enabled: root.writable
-                  value: root.hardwareState.keys?.rog_key ?? "open"
-                  options: [
-                    { value: "open", label: root.t("keyOpen") },
-                    { value: "next", label: root.t("keyNext") },
-                    { value: "none", label: root.t("keyNone") }
-                  ]
-                  onChosen: value => root.call(["rog-key", value], true)
-                }
-                Text {
-                  text: root.t("fanKey")
-                  textFormat: Text.PlainText
-                  color: Commons.Color.popups.text
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
-                }
-                InlineChoices {
-                  width: parent.width
-                  enabled: root.writable
-                  value: root.hardwareState.keys?.fan_key ?? "none"
-                  options: [
-                    { value: "next", label: root.t("keyNext") },
-                    { value: "none", label: root.t("keyNone") }
-                  ]
-                  onChosen: value => root.call(["fan-key", value], true)
-                }
-              }
+
               Column {
                 visible: root.hardwareState.privileged_helper === true && auraEffect.visible
                 width: parent.width
                 spacing: Style.spacing.sm
-                Text {
+                PanelSeparator { width: parent.width }
+                PanelSectionHeader {
+                  width: parent.width
+                  foreground: Commons.Color.popups.text
                   text: root.t("auraProfiles")
-                  textFormat: Text.PlainText
-                  color: Commons.Color.popups.text
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
                 }
                 RowLayout {
                   width: parent.width
@@ -663,7 +879,6 @@ Panel {
                       onClicked: root.call(["aura-profile-apply", modelData.name], true)
                     }
                     TextField {
-                      id: gameExeField
                       Layout.fillWidth: true
                       text: modelData.game ?? ""
                       placeholderText: root.t("gameProcess")
@@ -681,19 +896,62 @@ Panel {
                   }
                 }
               }
+
+              Column {
+                visible: root.hardwareState.privileged_helper === true
+                width: parent.width
+                spacing: Style.spacing.sm
+                PanelSeparator { width: parent.width }
+                PanelSectionHeader {
+                  width: parent.width
+                  foreground: Commons.Color.popups.text
+                  text: root.t("rogKey")
+                }
+                InlineChoices {
+                  width: parent.width
+                  enabled: root.writable
+                  value: root.hardwareState.keys?.rog_key ?? "open"
+                  options: [
+                    { value: "open", label: root.t("keyOpen") },
+                    { value: "next", label: root.t("keyNext") },
+                    { value: "none", label: root.t("keyNone") }
+                  ]
+                  onChosen: value => root.call(["rog-key", value], true)
+                }
+                PanelSectionHeader {
+                  width: parent.width
+                  foreground: Commons.Color.popups.text
+                  text: root.t("fanKey")
+                }
+                InlineChoices {
+                  width: parent.width
+                  enabled: root.writable
+                  value: root.hardwareState.keys?.fan_key ?? "none"
+                  options: [
+                    { value: "next", label: root.t("keyNext") },
+                    { value: "none", label: root.t("keyNone") }
+                  ]
+                  onChosen: value => root.call(["fan-key", value], true)
+                }
+              }
             }
 
+            // ===================== POWER AUTO MODES =====================
             Column {
               width: parent.width
               visible: root.tab === "power"
-              spacing: Style.spacing.lg
+              spacing: Style.spacing.md
 
-              SectionTitle { text: "Automatic power modes" }
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: root.t("autoPowerModes")
+              }
 
               Repeater {
                 model: [
-                  { id: "ac", title: "Plugged in (AC)", active: root.hw.ac === true, mode: root.catalog.mode_ac },
-                  { id: "battery", title: "On battery", active: root.hw.ac === false, mode: root.catalog.mode_battery }
+                  { id: "ac", title: root.t("pluggedIn"), active: root.hw.ac === true, mode: root.catalog.mode_ac },
+                  { id: "battery", title: root.t("onBattery"), active: root.hw.ac === false, mode: root.catalog.mode_battery }
                 ]
                 delegate: Column {
                   required property var modelData
@@ -713,11 +971,12 @@ Panel {
                     }
                     Text {
                       visible: modelData.active
-                      text: "In use"
+                      text: root.t("inUse")
                       textFormat: Text.PlainText
                       color: Commons.Color.accent
                       font.family: Style.font.family
-                      font.pixelSize: Style.font.body
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
                     }
                   }
                   InlineChoices {
@@ -734,6 +993,7 @@ Panel {
               PanelSeparator { width: parent.width }
             }
 
+            // ===================== SHARED MODE EDITOR (FANS / POWER) =====================
             ModeEditor {
               id: editor
               width: parent.width
@@ -741,6 +1001,7 @@ Panel {
               catalog: root.catalog
               detail: root.modeDetail
               hardware: root.hardwareState
+              strings: strings
               selectedMode: root.editId
               section: root.tab
               busy: actions.running
@@ -761,17 +1022,23 @@ Panel {
               }
             }
 
+            // ===================== SYSTEM CPU FREQ & BATTERY (POWER TAB) =====================
             Column {
               width: parent.width
               visible: root.tab === "power"
-              spacing: Style.spacing.lg
+              spacing: Style.spacing.md
 
               PanelSeparator { width: parent.width }
-              SectionTitle { text: "System-wide CPU frequency" }
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: root.t("systemCpuFreq")
+              }
               LimitRow {
                 width: parent.width
                 label: root.t("frequency")
                 unit: "MHz"
+                currentPrefix: root.t("currentValue")
                 keyboardStep: 25
                 applyLabel: root.applyLabel
                 limits: root.hardwareState.frequency ? root.range(Math.floor(root.hardwareState.frequency.current / 1000),
@@ -780,14 +1047,17 @@ Panel {
                 onApply: value => root.call(["frequency", value], root.hardwareState.frequency_requires_root === true)
               }
               PanelSeparator { width: parent.width }
-              SectionTitle {
+              PanelSectionHeader {
+                width: parent.width
                 visible: root.hw.battery != null
+                foreground: Commons.Color.popups.text
                 text: root.t("batteryStatus").arg(root.reading(root.hw.battery ?? 0))
               }
               LimitRow {
                 width: parent.width
                 label: root.t("charge")
                 unit: "%"
+                currentPrefix: root.t("currentValue")
                 applyLabel: root.applyLabel
                 limits: root.hw.charge_limit != null ? root.range(root.hw.charge_limit, 40, 100) : null
                 writable: root.hw.asusctl === true && !actions.running
@@ -796,95 +1066,11 @@ Panel {
               Button {
                 visible: root.hw.charge_limit != null && root.hw.asusctl === true
                 text: root.t("chargeOnce")
+                bordered: true
                 focusable: true
                 onClicked: root.call(["charge-once"], false)
               }
             }
-
-            Column {
-              width: parent.width
-              visible: root.tab === "main"
-              spacing: Style.spacing.lg
-
-              SectionTitle { text: root.t("graphicsReadings") }
-              Button {
-                visible: root.hardwareState.gpu_available === true
-                text: root.t("readGpu")
-                focusable: true
-                bordered: true
-                enabled: !actions.running
-                onClicked: root.call(["gpu"], false)
-              }
-              Text {
-                visible: root.gpu.name !== undefined
-                width: parent.width
-                textFormat: Text.PlainText
-                text: (root.gpu.name ?? "") + "\n" + root.t("gpuReadings")
-                  .arg(root.gpu.power == null ? "—" : root.reading(root.gpu.power, 1))
-                  .arg(root.gpu.temperature == null ? "—" : root.reading(root.gpu.temperature))
-                  .arg(root.gpu.clock == null ? "—" : root.reading(root.gpu.clock))
-                wrapMode: Text.Wrap
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-power")
-                unit: "W"
-                applyLabel: root.applyLabel
-                limits: root.gpu.power_range
-                writable: root.writable
-                onApply: value => root.call(["gpu-power", value], true)
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-clock")
-                unit: "MHz"
-                keyboardStep: 15
-                allowUnchanged: true
-                applyLabel: root.applyLabel
-                limits: root.gpu.clock_range
-                writable: root.writable
-                onApply: value => root.call(["gpu-clock", 210, value], true)
-              }
-              Row {
-                visible: root.gpu.name !== undefined
-                spacing: Style.spacing.md
-                Button {
-                  text: root.t("resetPower")
-                  focusable: true
-                  enabled: root.writable && root.gpu.default_limit != null
-                  onClicked: root.call(["gpu-power-reset"], true)
-                }
-                Button {
-                  text: root.t("resetClock")
-                  focusable: true
-                  enabled: root.writable
-                  onClicked: root.call(["gpu-clock-reset"], true)
-                }
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("dynamic-boost")
-                unit: "W"
-                applyLabel: root.applyLabel
-                limits: root.hw.dynamic_boost
-                writable: root.writable
-                onApply: value => root.call(["dynamic-boost", value], true)
-              }
-              LimitRow {
-                width: parent.width
-                label: root.t("gpu-temperature")
-                unit: "°C"
-                applyLabel: root.applyLabel
-                limits: root.hw.gpu_temp_target
-                writable: root.writable
-                onApply: value => root.call(["gpu-temperature", value], true)
-              }
-            }
-
-
           }
         }
 
@@ -892,23 +1078,34 @@ Panel {
           id: editorFooter
           visible: root.modePage
           Layout.fillWidth: true
+          spacing: Style.spacing.sm
 
           Text {
             visible: root.modePage && editor.dirty
             Layout.fillWidth: true
-            text: "Unsaved changes"
+            text: root.t("unsavedChanges")
             textFormat: Text.PlainText
-            color: Commons.Color.popups.text
+            color: Commons.Color.accent
             font.family: Style.font.family
-            font.pixelSize: Style.font.body
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
           }
 
           Item { visible: root.modePage && !editor.dirty; Layout.fillWidth: true; height: 1 }
 
           Button {
+            visible: root.modePage && editor.dirty
+            text: root.t("discard")
+            bordered: true
+            focusable: true
+            enabled: editor.editable
+            onClicked: editor.discard()
+          }
+
+          Button {
             visible: root.modePage
-            text: "Apply"
-            Layout.minimumWidth: Style.space(100)
+            text: root.applyLabel
+            Layout.minimumWidth: Style.space(96)
             bordered: true
             selected: editor.dirty
             enabled: editor.editable && editor.dirty
@@ -917,21 +1114,33 @@ Panel {
           }
         }
 
-        Text {
-          id: feedback
+        Rectangle {
+          id: feedbackBanner
           Layout.fillWidth: true
           visible: (root.statusKey !== "" && root.statusKey !== "fanInfo")
             || root.hardwareState.privileged_helper === false
-          textFormat: Text.PlainText
-          text: root.statusKey !== "" && root.statusKey !== "fanInfo"
-            ? root.t(root.statusKey) + (root.output !== "" ? "\n" + root.output : "")
-            : root.t("helper")
-          wrapMode: Text.Wrap
-          maximumLineCount: 4
-          elide: Text.ElideRight
-          color: root.failed ? Commons.Color.urgent : Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
+          implicitHeight: feedback.implicitHeight + Style.spacing.sm * 2
+          radius: Style.radii.sm
+          color: Style.selectedFillFor(Commons.Color.popups.text,
+            root.failed ? Commons.Color.urgent : Commons.Color.accent)
+          border.width: 1
+          border.color: root.failed ? Commons.Color.urgent : Style.borderFor(Commons.Color.popups.text)
+
+          Text {
+            id: feedback
+            anchors.fill: parent
+            anchors.margins: Style.spacing.sm
+            textFormat: Text.PlainText
+            text: root.statusKey !== "" && root.statusKey !== "fanInfo"
+              ? root.t(root.statusKey) + (root.output !== "" ? "\n" + root.output : "")
+              : root.t("helper")
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+            elide: Text.ElideRight
+            color: root.failed ? Commons.Color.urgent : Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
         }
       }
     }

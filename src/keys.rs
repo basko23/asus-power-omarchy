@@ -174,8 +174,6 @@ fn toggle_panel() {
                 "/usr/bin/env",
                 &format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
                 "/usr/share/omarchy/bin/omarchy-shell",
-                "ipc",
-                "call",
                 "io.github.basko23.asus-power",
                 "toggle",
             ])

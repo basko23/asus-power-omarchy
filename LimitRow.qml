@@ -10,6 +10,7 @@ ColumnLayout {
   property string label: ""
   property string unit: ""
   property string applyLabel: ""
+  property string currentPrefix: "Current: %1"
   property var limits: null
   property bool writable: true
   property bool allowUnchanged: false
@@ -33,7 +34,7 @@ ColumnLayout {
   spacing: Style.spacing.sm
 
   function format(value) {
-    return Number(value).toLocaleString(Qt.locale("en_US"), "f", 0) + (unit === "%" ? "%" : " " + unit)
+    return Commons.I18n.formatNumber(Number(value), 0) + (unit === "%" ? "%" : " " + unit)
   }
 
   function adjust(value) {
@@ -63,7 +64,7 @@ ColumnLayout {
 
       Text {
         visible: root.hasCurrent && (root.dirty || slider.dragging)
-        text: "Current: " + root.format(root.current)
+        text: root.currentPrefix.arg(root.format(root.current))
         textFormat: Text.PlainText
         color: Commons.Color.popups.text
         opacity: 0.72
@@ -148,7 +149,7 @@ ColumnLayout {
 
     Button {
       visible: !root.stageOnly
-      Layout.minimumWidth: Style.space(72)
+      Layout.minimumWidth: Style.space(76)
       Layout.alignment: Qt.AlignVCenter
       text: root.applyLabel
       focusable: true

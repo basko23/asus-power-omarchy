@@ -9,6 +9,7 @@ Column {
   required property var catalog
   required property var detail
   required property var hardware
+  required property var strings
   property string section: "fans"
   property string powerGroup: "ppt"
   property int selectedMode: 0
@@ -30,12 +31,15 @@ Column {
 
   spacing: Style.spacing.lg
 
-  onDetailChanged: {
+  function t(key) { return strings.t(key) }
+
+  function discard() {
     draft = null
     stagedCurves = ({})
     if (renameField) renameField.text = detail?.mode?.name ?? ""
   }
 
+  onDetailChanged: discard()
   onSelectedModeChanged: if (newName) newName.clear()
 
   function addMode() {
@@ -102,17 +106,11 @@ Column {
     root.command(["mode-update", root.selectedMode, JSON.stringify(next)], true)
   }
 
-  component Title: Text {
+  PanelSectionHeader {
     width: parent.width
-    topPadding: Style.spacing.sm
-    color: Commons.Color.popups.text
-    font.family: Style.font.family
-    font.pixelSize: Style.font.subtitle
-    font.bold: true
-    textFormat: Text.PlainText
+    foreground: Commons.Color.popups.text
+    text: root.t("performanceModes")
   }
-
-  Title { text: "Performance modes" }
 
   Flow {
     width: parent.width
@@ -131,15 +129,27 @@ Column {
     }
   }
 
-  Text {
+  Rectangle {
     width: parent.width
     visible: root.hasMode && root.builtin
-    text: "Built-in mode is read-only. Add a named copy to customize it."
-    textFormat: Text.PlainText
-    wrapMode: Text.Wrap
-    color: Commons.Color.popups.text
-    font.family: Style.font.family
-    font.pixelSize: Style.font.body
+    implicitHeight: builtinNote.implicitHeight + Style.spacing.md * 2
+    radius: Style.radii.sm
+    color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
+    border.width: 1
+    border.color: Style.borderFor(Commons.Color.popups.text)
+
+    Text {
+      id: builtinNote
+      anchors.fill: parent
+      anchors.margins: Style.spacing.md
+      text: root.t("builtinReadOnly")
+      textFormat: Text.PlainText
+      wrapMode: Text.Wrap
+      color: Commons.Color.popups.text
+      opacity: 0.85
+      font.family: Style.font.family
+      font.pixelSize: Style.font.bodySmall
+    }
   }
 
   RowLayout {
@@ -149,7 +159,7 @@ Column {
     TextField {
       id: newName
       Layout.fillWidth: true
-      placeholderText: "New mode name"
+      placeholderText: root.t("newModeName")
       Accessible.name: placeholderText
       maximumLength: 40
       enabled: root.writable && !root.busy && !root.dirty
@@ -157,7 +167,7 @@ Column {
     }
     Button {
       id: addButton
-      text: "Add copy"
+      text: root.t("addCopy")
       bordered: true
       focusable: true
       enabled: newName.enabled && newName.text.trim() !== ""
@@ -173,14 +183,14 @@ Column {
       id: renameField
       Layout.fillWidth: true
       text: root.detail?.mode?.name ?? ""
-      Accessible.name: "Rename mode"
-      placeholderText: "Mode name"
+      Accessible.name: root.t("renameMode")
+      placeholderText: root.t("modeName")
       maximumLength: 40
       enabled: root.editable
       onTextEdited: if (text.trim() !== "") root.stage("name", text.trim())
     }
     Button {
-      text: "Delete mode"
+      text: root.t("deleteMode")
       bordered: true
       focusable: true
       enabled: root.editable
@@ -194,14 +204,19 @@ Column {
     spacing: Style.spacing.lg
 
     PanelSeparator { width: parent.width }
-    Title { text: "Fan curves" }
+    PanelSectionHeader {
+      width: parent.width
+      foreground: Commons.Color.popups.text
+      text: root.t("fanControl")
+    }
 
     Repeater {
       model: root.hardware.laptop?.fans ?? []
       delegate: FanCurve {
         required property string modelData
         width: root.width
-        title: modelData === "mid" ? "Mid fan" : modelData.toUpperCase() + " fan"
+        title: modelData === "mid" ? root.t("midFanLabel")
+          : modelData === "gpu" ? root.t("gpuFanLabel") : root.t("cpuFanLabel")
         curve: root.stagedCurves[modelData] ?? root.curves[modelData]
         safety: root.safety
         lineColor: modelData === "cpu" ? Commons.Color.accent
@@ -211,11 +226,12 @@ Column {
       }
     }
 
-    Row {
-      spacing: Style.spacing.md
+    Flow {
+      width: parent.width
+      spacing: Style.spacing.sm
       visible: (root.hardware.laptop?.fans?.length ?? 0) > 0
       Button {
-        text: "Apply custom fan curves"
+        text: root.t("applyCustomFans")
         selected: root.mode.fans_apply === true
         bordered: true
         focusable: true
@@ -223,7 +239,7 @@ Column {
         onClicked: root.stage("fans_apply", !root.mode.fans_apply)
       }
       Button {
-        text: "Factory curve"
+        text: root.t("factoryCurve")
         bordered: true
         focusable: true
         enabled: root.editable
@@ -238,52 +254,77 @@ Column {
     spacing: Style.spacing.lg
 
     PanelSeparator { width: parent.width }
-    Title { text: "CPU and GPU limits" }
-    Text {
+    PanelSectionHeader {
       width: parent.width
-      visible: root.hardware.thermal_status != null
-      textFormat: Text.PlainText
-      text: {
-        const t = root.hardware.thermal_status
-        if (!t) return ""
-        if (t.error) return t.error
-        const control = t.control === "smu-bridge" ? "SMU temperature ceiling" : "Power feedback"
-        return control + "  ·  " + t.target + " °C"
-          + (t.state === "limited" ? "  ·  At power floor" : "")
-          + (t.stage > 0 ? "  ·  Stage " + t.stage + "/" + t.stage_max : "")
-      }
-      color: root.hardware.thermal_status?.error ? Commons.Color.urgent : Commons.Color.popups.text
-      font.family: Style.font.family
-      font.pixelSize: Style.font.body
-      wrapMode: Text.Wrap
+      foreground: Commons.Color.popups.text
+      text: root.t("cpuGpuLimits")
     }
 
+    Rectangle {
+      width: parent.width
+      visible: root.hardware.thermal_status != null
+      implicitHeight: thermalText.implicitHeight + Style.spacing.md * 2
+      radius: Style.radii.sm
+      color: Style.selectedFillFor(Commons.Color.popups.text,
+        root.hardware.thermal_status?.error ? Commons.Color.urgent : Commons.Color.accent)
+      border.width: 1
+      border.color: root.hardware.thermal_status?.error
+        ? Commons.Color.urgent : Style.borderFor(Commons.Color.popups.text)
 
-    Title { text: "CPU boost" }
+      Text {
+        id: thermalText
+        anchors.fill: parent
+        anchors.margins: Style.spacing.md
+        textFormat: Text.PlainText
+        text: {
+          const t = root.hardware.thermal_status
+          if (!t) return ""
+          if (t.error) return t.error
+          const control = t.control === "smu-bridge" ? root.t("smuCeiling") : root.t("powerFeedback")
+          return control + "  ·  " + Commons.I18n.formatNumber(t.target, 0) + " °C"
+            + (t.state === "limited" ? "  ·  " + root.t("atPowerFloor") : "")
+            + (t.stage > 0 ? "  ·  " + root.t("thermalStage").arg(t.stage).arg(t.stage_max) : "")
+        }
+        color: root.hardware.thermal_status?.error ? Commons.Color.urgent : Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+        wrapMode: Text.Wrap
+      }
+    }
+
+    PanelSectionHeader {
+      width: parent.width
+      foreground: Commons.Color.popups.text
+      text: root.t("cpuBoost")
+    }
     InlineChoices {
       width: parent.width
       enabled: root.editable
       value: root.mode.cpu_boost ?? "default"
       options: [
-        { value: "default", label: "Default" },
-        { value: "disabled", label: "Off" },
-        { value: "efficient", label: "Efficient" },
-        { value: "balanced", label: "Balanced" },
-        { value: "aggressive", label: "Aggressive" },
-        { value: "max", label: "Maximum" }
+        { value: "default", label: root.t("choiceDefault") },
+        { value: "disabled", label: root.t("off") },
+        { value: "efficient", label: root.t("boostEfficient") },
+        { value: "balanced", label: root.t("balanced") },
+        { value: "aggressive", label: root.t("boostAggressive") },
+        { value: "max", label: root.t("boostMax") }
       ].filter(option => root.mode.cpu_governor !== "performance" || ["default", "disabled"].includes(option.value))
       onChosen: choice => root.stage("cpu_boost", choice)
     }
 
-    Title { text: "CPU governor" }
+    PanelSectionHeader {
+      width: parent.width
+      foreground: Commons.Color.popups.text
+      text: root.t("cpuGovernor")
+    }
     InlineChoices {
       width: parent.width
       enabled: root.editable
       value: root.mode.cpu_governor ?? "default"
       options: [
-        { value: "default", label: "Default" },
-        { value: "powersave", label: "Power saver" },
-        { value: "performance", label: "Performance" }
+        { value: "default", label: root.t("choiceDefault") },
+        { value: "powersave", label: root.t("govPowersave") },
+        { value: "performance", label: root.t("govPerformance") }
       ].filter(option => option.value === "default" || (root.hardware.governors ?? []).includes(option.value))
       onChosen: choice => root.stage("cpu_governor", choice)
     }
@@ -291,10 +332,11 @@ Column {
     PanelSeparator { width: parent.width }
     LimitRow {
       width: parent.width
-      label: "CPU temperature target"
+      label: root.t("thermal-target")
       unit: "°C"
+      currentPrefix: root.t("currentValue")
       hasCurrent: (root.mode.cpu_temp ?? 96) < 96
-      unsetLabel: "Default"
+      unsetLabel: root.t("choiceDefault")
       limits: root.attrs.ppt_pl1_spl && root.safety.cpu_temp_min != null ? {
         min: root.safety.cpu_temp_min, max: root.safety.cpu_temp_max,
         current: hasCurrent ? Math.min(root.mode.cpu_temp, root.safety.cpu_temp_max)
@@ -306,7 +348,7 @@ Column {
     }
     Button {
       visible: root.mode.cpu_temp != null && root.mode.cpu_temp !== 96
-      text: "Restore default temperature target"
+      text: root.t("restoreDefaultTemp")
       bordered: true
       focusable: true
       enabled: root.editable
@@ -314,10 +356,11 @@ Column {
     }
     LimitRow {
       width: parent.width
-      label: "Sustained power floor"
+      label: root.t("sustainedFloor")
       unit: "W"
+      currentPrefix: root.t("currentValue")
       hasCurrent: root.mode.cpu_temp_floor_w != null
-      unsetLabel: "Off"
+      unsetLabel: root.t("off")
       limits: root.attrs.ppt_pl1_spl ? { min: root.attrs.ppt_pl1_spl.min, max: root.attrs.ppt_pl1_spl.max,
         current: root.bounded(root.mode.cpu_temp_floor_w ?? root.attrs.ppt_pl1_spl.min, root.attrs.ppt_pl1_spl) } : null
       writable: root.editable
@@ -326,8 +369,9 @@ Column {
     }
     LimitRow {
       width: parent.width
-      label: "GPU temperature target"
+      label: root.t("gpu-temperature")
       unit: "°C"
+      currentPrefix: root.t("currentValue")
       limits: root.limits("nv_temp_target")
       writable: root.editable
       stageOnly: true
@@ -337,7 +381,7 @@ Column {
     PanelSeparator { width: parent.width }
 
     Button {
-      text: "Apply power limits"
+      text: root.t("applyPowerLimits")
       selected: root.mode.power_apply === true
       bordered: true
       focusable: true
@@ -349,22 +393,23 @@ Column {
       enabled: root.editable && root.mode.power_apply === true
       value: root.powerGroup
       options: [
-        { value: "ppt", label: "Plugged in (AC)" },
-        { value: "ppt_battery", label: "On battery" }
+        { value: "ppt", label: root.t("pluggedIn") },
+        { value: "ppt_battery", label: root.t("onBattery") }
       ]
       onChosen: choice => root.powerGroup = choice
     }
     Repeater {
       model: [
-        ["ppt_pl1_spl", "Sustained power (SPL)"], ["ppt_pl2_sppt", "Slow power (SPPT)"],
-        ["ppt_pl3_fppt", "Fast power (FPPT)"], ["ppt_apu_sppt", "APU power"],
-        ["ppt_platform_sppt", "Platform power"], ["nv_dynamic_boost", "NVIDIA Dynamic Boost"]
+        ["ppt_pl1_spl", root.t("pptSpl")], ["ppt_pl2_sppt", root.t("pptSppt")],
+        ["ppt_pl3_fppt", root.t("pptFppt")], ["ppt_apu_sppt", root.t("apu-ppt")],
+        ["ppt_platform_sppt", root.t("platform-ppt")], ["nv_dynamic_boost", root.t("nvDynamicBoost")]
       ]
       delegate: LimitRow {
         required property var modelData
         width: root.width
         label: modelData[1]
         unit: "W"
+        currentPrefix: root.t("currentValue")
         limits: root.limits(modelData[0])
         writable: root.editable && root.mode.power_apply === true
         stageOnly: true

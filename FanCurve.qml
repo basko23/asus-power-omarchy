@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 
-// ASUS Power's 8-point temperature/duty editor. Curves are staged until Apply.
+// 8-point temperature/duty curve editor. Curves are staged until Apply.
 Item {
   id: root
   property string title: ""
@@ -12,18 +12,19 @@ Item {
   signal changed(var curve)
 
   readonly property real marginLeft: Style.space(42)
-  readonly property real marginRight: Style.space(18)
-  readonly property real marginTop: Style.space(28)
+  readonly property real marginRight: Style.space(16)
+  readonly property real marginTop: Style.space(30)
   readonly property real marginBottom: Style.space(28)
   readonly property real plotWidth: Math.max(1, width - marginLeft - marginRight)
-  readonly property real plotHeight: height - marginTop - marginBottom
+  readonly property real plotHeight: Math.max(1, height - marginTop - marginBottom)
   readonly property int firstTemp: safety.fan_temp_min ?? 20
   readonly property int lastTemp: safety.fan_full_temp ?? 95
   property int point: -1
+  property int hoveredPoint: -1
   property var dragCurve: null
 
-  implicitHeight: Style.space(184)
-  visible: curve && curve.length === 16
+  implicitHeight: Style.space(192)
+  visible: !!(curve && curve.length === 16)
 
   function xFor(value) {
     return marginLeft + (value - firstTemp) * plotWidth / (lastTemp - firstTemp)
@@ -54,9 +55,29 @@ Item {
   onDragCurveChanged: graph.requestPaint()
   onLineColorChanged: graph.requestPaint()
   onPointChanged: graph.requestPaint()
+  onHoveredPointChanged: graph.requestPaint()
+  onWidthChanged: graph.requestPaint()
+  onHeightChanged: graph.requestPaint()
+  onEnabledChanged: graph.requestPaint()
+
   Connections {
     target: Commons.Color
     function onForegroundChanged() { graph.requestPaint() }
+    function onBackgroundChanged() { graph.requestPaint() }
+    function onAccentChanged() { graph.requestPaint() }
+  }
+  Connections {
+    target: Style
+    function onFontChanged() { graph.requestPaint() }
+  }
+
+  Rectangle {
+    anchors.fill: parent
+    radius: Style.radii.sm
+    color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
+    border.width: 1
+    border.color: Style.borderFor(Commons.Color.popups.text)
+    opacity: root.enabled ? 0.55 : 0.35
   }
 
   Canvas {
@@ -65,10 +86,15 @@ Item {
     onPaint: {
       const ctx = getContext("2d")
       ctx.reset()
+      const fg = Commons.Color.popups.text
+      ctx.font = "bold " + Style.font.bodySmall + "px " + Style.font.family
+      ctx.fillStyle = fg
+      ctx.textAlign = "left"
+      ctx.fillText(root.title, Style.space(10), Style.space(18))
+
       ctx.font = Style.font.bodySmall + "px " + Style.font.family
-      ctx.fillStyle = Commons.Color.popups.text
-      ctx.fillText(root.title, 0, Style.space(14))
-      ctx.strokeStyle = Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.18)
+      ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.16)
+      ctx.lineWidth = 1
       ctx.textAlign = "right"
       for (let duty = 0; duty <= 100; duty += 25) {
         const y = root.yFor(duty)
@@ -76,7 +102,8 @@ Item {
         ctx.moveTo(root.marginLeft, y)
         ctx.lineTo(root.width - root.marginRight, y)
         ctx.stroke()
-        ctx.fillText(duty + "%", root.marginLeft - Style.space(5), y + Style.space(4))
+        ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.72)
+        ctx.fillText(duty + "%", root.marginLeft - Style.space(6), y + Style.space(4))
       }
       ctx.textAlign = "center"
       for (const temp of [30, 50, 70, 90]) {
@@ -85,10 +112,25 @@ Item {
         ctx.moveTo(x, root.marginTop)
         ctx.lineTo(x, root.yFor(0))
         ctx.stroke()
-        ctx.fillText(temp + "°", x, root.yFor(0) + Style.space(17))
+        ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.72)
+        ctx.fillText(temp + "°", x, root.yFor(0) + Style.space(16))
       }
+
       const points = root.dragCurve ?? root.curve
       if (!points || points.length !== 16) return
+
+      // Subtle shaded area under the curve
+      ctx.beginPath()
+      ctx.moveTo(root.xFor(points[0]), root.yFor(0))
+      for (let i = 0; i < 8; ++i) {
+        ctx.lineTo(root.xFor(points[i]), root.yFor(points[i + 8]))
+      }
+      ctx.lineTo(root.xFor(points[7]), root.yFor(0))
+      ctx.closePath()
+      ctx.fillStyle = Qt.rgba(root.lineColor.r, root.lineColor.g, root.lineColor.b, root.enabled ? 0.14 : 0.08)
+      ctx.fill()
+
+      // Curve line
       ctx.strokeStyle = root.lineColor
       ctx.lineWidth = Style.space(2)
       ctx.beginPath()
@@ -98,16 +140,35 @@ Item {
         else ctx.lineTo(x, y)
       }
       ctx.stroke()
+
+      // Control points
+      const activeIdx = root.point >= 0 ? root.point : root.hoveredPoint
       for (let i = 0; i < 8; ++i) {
-        ctx.fillStyle = i === root.point ? Commons.Color.popups.text : root.lineColor
+        const px = root.xFor(points[i])
+        const py = root.yFor(points[i + 8])
+        const isHot = i === activeIdx
+        if (isHot) {
+          ctx.fillStyle = Qt.rgba(root.lineColor.r, root.lineColor.g, root.lineColor.b, 0.28)
+          ctx.beginPath()
+          ctx.arc(px, py, Style.space(8), 0, Math.PI * 2)
+          ctx.fill()
+        }
+        ctx.fillStyle = i === root.point ? fg : root.lineColor
         ctx.beginPath()
-        ctx.arc(root.xFor(points[i]), root.yFor(points[i + 8]), Style.space(4), 0, Math.PI * 2)
+        ctx.arc(px, py, Style.space(isHot ? 5 : 4), 0, Math.PI * 2)
         ctx.fill()
       }
-      if (root.point >= 0) {
-        ctx.fillStyle = Commons.Color.popups.text
+
+      if (activeIdx >= 0) {
+        ctx.fillStyle = fg
         ctx.textAlign = "right"
-        ctx.fillText(points[root.point] + " °C / " + points[root.point + 8] + "%", root.width - root.marginRight, Style.space(14))
+        ctx.font = "bold " + Style.font.bodySmall + "px " + Style.font.family
+        ctx.fillText(
+          Commons.I18n.formatNumber(points[activeIdx], 0) + " °C  ·  "
+            + Commons.I18n.formatNumber(points[activeIdx + 8], 0) + "%",
+          root.width - Style.space(10),
+          Style.space(18)
+        )
       }
     }
   }
@@ -116,20 +177,31 @@ Item {
     anchors.fill: parent
     hoverEnabled: true
     enabled: root.enabled && root.visible
-    cursorShape: root.point < 0 ? Qt.ArrowCursor : Qt.ClosedHandCursor
+    cursorShape: root.point >= 0 ? Qt.ClosedHandCursor
+      : root.hoveredPoint >= 0 ? Qt.OpenHandCursor : Qt.ArrowCursor
 
-    onPressed: function(event) {
+    function findNearest(x, y) {
+      if (!root.curve || root.curve.length !== 16) return -1
       let nearest = -1
       let distance = Style.space(20)
       for (let i = 0; i < 8; ++i) {
-        const d = Math.hypot(event.x - root.xFor(root.curve[i]), event.y - root.yFor(root.curve[i + 8]))
+        const d = Math.hypot(x - root.xFor(root.curve[i]), y - root.yFor(root.curve[i + 8]))
         if (d <= distance) { nearest = i; distance = d }
       }
+      return nearest
+    }
+
+    onPressed: function(event) {
+      const nearest = findNearest(event.x, event.y)
       if (nearest < 0) { event.accepted = false; return }
       root.point = nearest
       root.dragCurve = root.curve.slice()
     }
-    onPositionChanged: event => { if (root.point >= 0) root.updatePoint(event.x, event.y) }
+    onPositionChanged: function(event) {
+      if (root.point >= 0) root.updatePoint(event.x, event.y)
+      else root.hoveredPoint = findNearest(event.x, event.y)
+    }
+    onExited: root.hoveredPoint = -1
     onReleased: {
       if (root.dragCurve !== null) root.changed(root.dragCurve)
       root.dragCurve = null
