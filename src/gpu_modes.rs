@@ -21,7 +21,7 @@ const NVIDIA_MODULES: [&str; 5] = [
 ];
 const CARDWIRE: &str = "/usr/bin/cardwire";
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Engine {
     Firmware,
@@ -40,11 +40,12 @@ enum Mode {
     Smart,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Debug, Deserialize, Serialize)]
 #[serde(default)]
 struct Settings {
     engine: Option<Engine>,
     target: Option<Mode>,
+    powerd_paused_on_battery: bool,
 }
 
 fn load() -> Result<Settings> {
@@ -443,6 +444,68 @@ fn powerd_dc_unsupported() -> bool {
     .is_some_and(|log| journal_indicates_dc_power_limits_unsupported(&log))
 }
 
+fn mark_powerd_paused(paused: bool) {
+    if let Ok(mut config) = load()
+        && config.powerd_paused_on_battery != paused
+    {
+        config.powerd_paused_on_battery = paused;
+        let _ = save(config);
+    }
+}
+
+pub(crate) fn restore_paused_powerd() {
+    let Ok(mut config) = load() else {
+        return;
+    };
+    if !config.powerd_paused_on_battery {
+        return;
+    }
+    if !enabled("nvidia-powerd.service") {
+        config.powerd_paused_on_battery = false;
+        let _ = save(config);
+        return;
+    }
+    if visible() && (active("nvidia-powerd.service") || service("nvidia-powerd.service", "start").is_ok()) {
+        config.powerd_paused_on_battery = false;
+        let _ = save(config);
+    }
+}
+
+struct PowerdContext {
+    paused: bool,
+    ac: Option<bool>,
+    in_eco: bool,
+    enabled: bool,
+    active: bool,
+}
+
+fn next_powerd_paused_state(
+    ctx: PowerdContext,
+    dc_unsupported: impl FnOnce() -> bool,
+    stop_service: impl FnOnce() -> bool,
+    start_service: impl FnOnce() -> bool,
+) -> bool {
+    if !ctx.enabled {
+        return false;
+    }
+    if ctx.in_eco {
+        return ctx.paused;
+    }
+    if ctx.ac == Some(false) {
+        if ctx.active && dc_unsupported() && stop_service() {
+            return true;
+        }
+        return ctx.paused;
+    }
+    if ctx.ac == Some(true) && ctx.paused {
+        if ctx.active || start_service() {
+            return false;
+        }
+        return true;
+    }
+    ctx.paused
+}
+
 fn reattach() -> Result<()> {
     for _ in 0..5 {
         write_at(Path::new("/sys/bus/pci/rescan"), "1")?;
@@ -456,9 +519,12 @@ fn reattach() -> Result<()> {
     for name in NVIDIA_SERVICES {
         if enabled(name) {
             if name == "nvidia-powerd.service" && on_battery && powerd_dc_unsupported() {
+                mark_powerd_paused(true);
                 continue;
             }
-            let _ = service(name, "start");
+            if service(name, "start").is_ok() && name == "nvidia-powerd.service" {
+                mark_powerd_paused(false);
+            }
         }
     }
     if !visible() {
@@ -661,8 +727,9 @@ fn select_unlocked(mode: Mode, quiet: bool) -> Result<()> {
     }
     match change(engine, mode, true) {
         Ok(notice) => {
-            config.target = Some(mode);
-            save(config)?;
+            let mut latest = load().unwrap_or(config);
+            latest.target = Some(mode);
+            save(latest)?;
             if !quiet && let Some(notice) = notice {
                 println!("{notice}");
             }
@@ -758,63 +825,74 @@ pub(crate) fn watch() {
     let mut last = None;
     let mut deadline = Instant::now();
     let mut powerd_dc_unsupported_cache: Option<bool> = None;
-    let mut powerd_paused_on_battery = false;
     while !crate::daemon::stopping() {
         let ac = laptop::ac();
-        if let Ok(config) = load()
-            && let Some(target) = config.target
-        {
-            let current = (config.engine, target, ac);
+        if let Ok(config) = load() {
+            let current = (config.engine, config.target, config.powerd_paused_on_battery, ac);
             if Some(current) != last || Instant::now() >= deadline {
                 if let Ok(_guard) = crate::modes::lock()
-                    && matches!(load(), Ok(latest) if latest.target == config.target && latest.engine == config.engine)
+                    && let Ok(mut latest) = load()
+                    && latest.target == config.target
+                    && latest.engine == config.engine
                 {
-                    let engine = controller(config);
-                    let actual = configured_mode(engine);
-                    let desired = if target == Mode::Optimized {
-                        if ac == Some(false) {
-                            Mode::Eco
+                    let engine = controller(latest);
+                    if let Some(target) = latest.target {
+                        let actual = configured_mode(engine);
+                        let desired = if target == Mode::Optimized {
+                            if ac == Some(false) {
+                                Mode::Eco
+                            } else {
+                                Mode::Standard
+                            }
                         } else {
-                            Mode::Standard
+                            target
+                        };
+                        if actual != desired
+                            && let Err(error) = change(engine, target, false)
+                            && !error.starts_with("GPU in use:")
+                        {
+                            eprintln!("GPU mode: {error}");
                         }
-                    } else {
-                        target
-                    };
-                    if actual != desired
-                        && let Err(error) = change(engine, target, false)
-                        && !error.starts_with("GPU in use:")
-                    {
-                        eprintln!("GPU mode: {error}");
+                        if let Ok(refreshed) = load() {
+                            latest.powerd_paused_on_battery = refreshed.powerd_paused_on_battery;
+                        }
                     }
                     let final_mode = configured_mode(engine);
-                    if final_mode != Mode::Eco && enabled("nvidia-powerd.service") {
-                        if ac == Some(false) {
-                            if active("nvidia-powerd.service") {
-                                let unsupported = match powerd_dc_unsupported_cache {
-                                    Some(true) => true,
-                                    _ => {
-                                        let detected = powerd_dc_unsupported();
-                                        if detected {
-                                            powerd_dc_unsupported_cache = Some(true);
-                                        }
-                                        detected
-                                    }
-                                };
-                                if unsupported && service("nvidia-powerd.service", "stop").is_ok() {
-                                    powerd_paused_on_battery = true;
+                    let svc_enabled = enabled("nvidia-powerd.service");
+                    let svc_active = svc_enabled && active("nvidia-powerd.service");
+                    let next_paused = next_powerd_paused_state(
+                        PowerdContext {
+                            paused: latest.powerd_paused_on_battery,
+                            ac,
+                            in_eco: final_mode == Mode::Eco,
+                            enabled: svc_enabled,
+                            active: svc_active,
+                        },
+                        || match powerd_dc_unsupported_cache {
+                            Some(true) => true,
+                            _ => {
+                                let detected = powerd_dc_unsupported();
+                                if detected {
+                                    powerd_dc_unsupported_cache = Some(true);
                                 }
+                                detected
                             }
-                        } else if ac == Some(true) && powerd_paused_on_battery {
-                            if !active("nvidia-powerd.service") {
-                                let _ = service("nvidia-powerd.service", "start");
-                            }
-                            powerd_paused_on_battery = false;
-                        }
-                    } else if final_mode == Mode::Eco {
-                        powerd_paused_on_battery = false;
+                        },
+                        || service("nvidia-powerd.service", "stop").is_ok(),
+                        || service("nvidia-powerd.service", "start").is_ok()
+                            && active("nvidia-powerd.service"),
+                    );
+                    if next_paused != latest.powerd_paused_on_battery {
+                        latest.powerd_paused_on_battery = next_paused;
+                        let _ = save(latest);
                     }
+                    last = Some((
+                        latest.engine,
+                        latest.target,
+                        latest.powerd_paused_on_battery,
+                        ac,
+                    ));
                 }
-                last = Some(current);
                 deadline = Instant::now() + Duration::from_secs(15);
             }
         }
@@ -858,5 +936,78 @@ mod tests {
         assert!(!journal_indicates_dc_power_limits_unsupported(
             "nvidia-powerd[123]: DBus Connection is established\n"
         ));
+    }
+
+    #[test]
+    fn powerd_pause_state_persists_across_failed_restarts_and_eco_mode() {
+        // Stopping on battery marks paused.
+        let paused = next_powerd_paused_state(
+            PowerdContext {
+                paused: false,
+                ac: Some(false),
+                in_eco: false,
+                enabled: true,
+                active: true,
+            },
+            || true,
+            || true,
+            || false,
+        );
+        assert!(paused);
+
+        // Entering Eco keeps paused state until actually restored on AC.
+        let still_paused_in_eco = next_powerd_paused_state(
+            PowerdContext {
+                paused,
+                ac: Some(false),
+                in_eco: true,
+                enabled: true,
+                active: false,
+            },
+            || true,
+            || false,
+            || false,
+        );
+        assert!(still_paused_in_eco);
+
+        // Failed start on AC keeps paused=true so watch() retries.
+        let retry_after_failure = next_powerd_paused_state(
+            PowerdContext {
+                paused: still_paused_in_eco,
+                ac: Some(true),
+                in_eco: false,
+                enabled: true,
+                active: false,
+            },
+            || true,
+            || false,
+            || false,
+        );
+        assert!(retry_after_failure);
+
+        // Successful start on AC clears paused=false.
+        let restored = next_powerd_paused_state(
+            PowerdContext {
+                paused: retry_after_failure,
+                ac: Some(true),
+                in_eco: false,
+                enabled: true,
+                active: false,
+            },
+            || true,
+            || false,
+            || true,
+        );
+        assert!(!restored);
+
+        // Settings JSON round-trips powerd_paused_on_battery.
+        let settings = Settings {
+            engine: Some(Engine::Firmware),
+            target: Some(Mode::Standard),
+            powerd_paused_on_battery: true,
+        };
+        let encoded = serde_json::to_string(&settings).unwrap();
+        let decoded: Settings = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.powerd_paused_on_battery);
     }
 }

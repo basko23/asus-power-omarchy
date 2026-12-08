@@ -11,7 +11,7 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ## Install / Update / Uninstall
 
-### Install (`v1.0.10`)
+### Install (`v1.0.11`)
 
 Copy the 40-character verified commit SHA from the [Omarchy Plugin Marketplace](https://omarchyplugins.com/) listing (or the [latest GitHub Release](https://github.com/basko23/asus-power-omarchy/releases/latest)) and replace `COMMIT_SHA`:
 

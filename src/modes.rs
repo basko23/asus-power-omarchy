@@ -890,10 +890,11 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
         }
     }
 
-    // 6. Reset NVIDIA GPU clock lock if active
+    // 6. Reset NVIDIA GPU clock lock if active and restore nvidia-powerd if paused on battery
     if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
         let _ = crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]);
     }
+    crate::gpu_modes::restore_paused_powerd();
 
     // 7. Remove optional system packages that were installed by this plugin (only on full uninstall)
     if remove_deps {
