@@ -58,19 +58,20 @@ ColumnLayout {
         spacing: Style.spacing.xs
 
         Text {
-          Layout.fillWidth: true
           text: root.label
           textFormat: Text.PlainText
           elide: Text.ElideRight
           color: Commons.Color.popups.text
           font.family: Style.font.family
-          font.pixelSize: Style.font.body
+          font.pixelSize: Style.font.bodySmall
         }
 
         InfoHint {
           title: root.label
           hint: root.hint
         }
+
+        Item { Layout.fillWidth: true; height: 1 }
       }
 
       Text {
@@ -160,9 +161,11 @@ ColumnLayout {
 
     Button {
       visible: !root.stageOnly
-      Layout.minimumWidth: Style.space(76)
+      Layout.minimumWidth: Style.space(68)
+      implicitHeight: Style.space(28)
       Layout.alignment: Qt.AlignVCenter
       text: root.applyLabel
+      fontSize: Style.font.bodySmall
       focusable: true
       bordered: true
       enabled: root.writable && (root.dirty || root.allowUnchanged) && !slider.dragging

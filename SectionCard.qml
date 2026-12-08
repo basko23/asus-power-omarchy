@@ -87,6 +87,7 @@ Rectangle {
     Column {
       id: bodyColumn
       width: parent.width
+      visible: children.length > 0
       spacing: Style.spacing.sm
     }
   }

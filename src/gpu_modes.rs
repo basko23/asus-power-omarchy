@@ -682,7 +682,7 @@ pub(crate) fn watch() {
 pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
     Some(match args {
         ["gpu-status"] => json(status()),
-        ["gpu-mode", value] => serde_json::from_value(serde_json::Value::String((*value).into()))
+        ["gpu-select", value] => serde_json::from_value(serde_json::Value::String((*value).into()))
             .map_err(|error| error.to_string())
             .and_then(select),
         ["gpu-engine", "firmware"] => select_engine(Engine::Firmware),

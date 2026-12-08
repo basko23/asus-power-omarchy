@@ -102,7 +102,7 @@
   "fanDefault": "Use firmware",
   "batteryStatus": "Battery · %1%",
   "charge": "Charge limit",
-  "chargeOnce": "Charge once to 100%",
+  "chargeOnce": "100% once",
   "off": "Off",
   "low": "Low",
   "med": "Medium",

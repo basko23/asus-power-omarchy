@@ -319,7 +319,7 @@ fn status() -> Status {
         active_aura_profile: profiles::active_aura_profile(),
         keys: keys::load_config(),
         privileged_helper: Path::new("/usr/local/bin/asus-power-omarchy").is_file(),
-        polkit_configured: Path::new(POLKIT_ACTION).is_file() && Path::new(POLKIT_RULE).is_file(),
+        polkit_configured: Path::new(POLKIT_ACTION).is_file(),
     }
 }
 

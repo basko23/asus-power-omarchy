@@ -258,7 +258,7 @@ Panel {
         } else if (root.operation === "fan-info") {
           root.show("fanInfo", false, result.text)
         } else {
-          root.show("done", false, ["gpu-mode", "gpu-engine"].includes(root.operation) ? result.text : "")
+          root.show("done", false, ["gpu-select", "gpu-mode", "gpu-engine"].includes(root.operation) ? result.text : "")
           if (root.operation === "mode-remove") root.editId = 0
           if (root.operation === "mode-select" && !shareMode.running) {
             shareMode.command = [root.localTool, "mode-share", String(root.operationArgs[1]), root.operationArgs[2] ?? "current"]
@@ -478,6 +478,8 @@ Panel {
                 headerRight: [
                   Button {
                     text: root.t("polkitEnable")
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
                     bordered: true
                     selected: true
                     focusable: true
@@ -500,6 +502,8 @@ Panel {
                     delegate: Button {
                       required property var modelData
                       text: modelData.name
+                      implicitHeight: Style.space(30)
+                      fontSize: Style.font.bodySmall
                       selected: modelData.id === root.catalog.mode
                       bordered: true
                       focusable: true
@@ -544,6 +548,8 @@ Panel {
                       id: gpuBtn
                       required property var modelData
                       text: root.gpuModeName(modelData.mode)
+                      implicitHeight: Style.space(30)
+                      fontSize: Style.font.bodySmall
                       selected: root.activeGpuMode === modelData.mode
                       enabled: modelData.available && (root.writable
                         || root.hw.gpu_backend === "supergfxd" && ["eco", "standard"].includes(modelData.mode))
@@ -551,7 +557,7 @@ Panel {
                       bordered: true
                       opacity: enabled ? 1 : 0.5
                       onClicked: {
-                        if (root.writable) root.call(["gpu-mode", modelData.mode], true)
+                        if (root.writable) root.call(["gpu-select", modelData.mode], true)
                         else root.call(["gpu-mode", modelData.mode === "eco" ? "integrated" : "hybrid"], false)
                       }
                       HoverHandler { id: gpuBtnHover }
@@ -618,6 +624,7 @@ Panel {
                 ]
 
                 ButtonGroup {
+                  fontSize: Style.font.bodySmall
                   options: [
                     { value: "low", label: root.t("lowHz") },
                     { value: "high", label: root.t("highHz") },
@@ -638,6 +645,7 @@ Panel {
                 hint: root.t("hintKeyboardBrightness")
 
                 ButtonGroup {
+                  fontSize: Style.font.bodySmall
                   value: ["off", "low", "med", "high"][root.hw.keyboard ?? -1] ?? ""
                   options: ["off", "low", "med", "high"].map(value => ({ value, label: root.t(value) }))
                   onChanged: value => root.call(["keyboard", value], false)
@@ -654,6 +662,8 @@ Panel {
                   Button {
                     visible: root.hw.asusctl === true
                     text: root.t("chargeOnce")
+                    implicitHeight: Style.space(28)
+                    fontSize: Style.font.bodySmall
                     bordered: true
                     focusable: true
                     onClicked: root.call(["charge-once"], false)
