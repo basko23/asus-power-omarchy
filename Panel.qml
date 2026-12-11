@@ -143,7 +143,7 @@ Panel {
     if (rt === "active" && pb.dgpu_w != null) {
       lines.push("• " + root.t("powerDgpu") + ": " + root.reading(pb.dgpu_w, 1) + " W")
     } else {
-      const stateTag = rt === "suspended" ? "D3" : "Eco"
+      const stateTag = rt === "suspended" ? "D3" : (rt === "active" ? "D3…" : "Eco")
       lines.push("• " + root.t("powerDgpu") + ": 0 W (" + stateTag + ")")
     }
     if (pb.other_w != null) {
@@ -661,6 +661,7 @@ Panel {
           contentWidth: width
           contentHeight: stack.implicitHeight
           clip: true
+          interactive: !editor.draggingCurve
           boundsBehavior: Flickable.StopAtBounds
           flickableDirection: Flickable.VerticalFlick
 
@@ -850,6 +851,7 @@ Panel {
                     const rt = root.hardwareState.gpu_state?.runtime
                     const live = root.hardwareState.gpu_live
                     if (rt === "active" && live?.utilization != null) return root.reading(live.utilization) + "%"
+                    if (rt === "active") return "D3…"
                     if (rt === "suspended") return "D3"
                     return "Eco"
                   }
@@ -940,16 +942,38 @@ Panel {
                     delegate: Button {
                       id: ovModeBtn
                       required property var modelData
+                      readonly property bool isRunning: modelData.id === root.catalog.mode
                       Layout.fillWidth: true
                       Layout.preferredWidth: 1
                       text: preferences.iconOnlyModes ? root.modeIcon(modelData) : (root.modeIcon(modelData) + "  " + modelData.name)
                       implicitHeight: Style.space(30)
                       fontSize: preferences.iconOnlyModes ? Style.font.body : Style.font.bodySmall
-                      selected: modelData.id === root.catalog.mode
+                      selected: isRunning
                       bordered: true
                       focusable: true
                       enabled: root.writable || modelData.builtin
                       onClicked: root.assignMode(modelData, "current")
+
+                      Rectangle {
+                        visible: ovModeBtn.isRunning
+                        anchors.fill: parent
+                        radius: Style.cornerRadius
+                        color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.14)
+                        border.width: 1
+                        border.color: Commons.Color.accent
+                      }
+                      Rectangle {
+                        visible: ovModeBtn.isRunning
+                        width: Style.space(6)
+                        height: Style.space(6)
+                        radius: width / 2
+                        color: Commons.Color.accent
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.topMargin: Style.space(4)
+                        anchors.rightMargin: Style.space(4)
+                      }
+
                       HoverHandler {
                         onHoveredChanged: {
                           if (hovered) root.setHint(modelData.name, root.modeHint(modelData), ovModeBtn)
@@ -1107,7 +1131,7 @@ Panel {
                         if (rt === "active" && live) {
                           return (live.name ?? "NVIDIA GPU").replace(/^NVIDIA GeForce /i, "")
                         }
-                        if (rt === "suspended") return root.t("gpuStatusSleeping")
+                        if (rt === "active" || rt === "suspended") return root.t("gpuStatusSleeping")
                         return root.t("gpuStatusOff")
                       }
                     }
@@ -1745,7 +1769,7 @@ Panel {
                 spacing: Style.spacing.xs
 
                 Repeater {
-                  model: [10, 20, 30]
+                  model: [20, 30, 60]
                   delegate: Button {
                     required property int modelData
                     Layout.preferredWidth: Style.space(52)

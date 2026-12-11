@@ -226,8 +226,8 @@
   "fanPurge": "Fan dust purge",
   "fanPurgeBtn": "Purge",
   "fanPurgeSeconds": "%1 s",
-  "hintFanPurge": "Spins all laptop fans at 100% maximum speed for the chosen duration (10, 20, or 30 seconds) to blow dust out of the heatsinks, then automatically restores your active mode's fan curves.",
-  "hintModeExtraSilent": "Built-in ultra-low-power mode: ASUS Silent profile (0 RPM at idle), CPU Boost off, powersave governor + power EPP, GPU Eco (iGPU only), 60 Hz refresh rate, and Overdrive off — tuned for lowest idle and workload energy.",
+  "hintFanPurge": "Spins all laptop fans at 100% maximum speed for the chosen duration (20, 30, or 60 seconds) to blow dust out of the heatsinks, then automatically restores your active mode's fan curves.\nNote: the ASUS EC controller staggers the second (GPU) fan spin-up by ~5 seconds when starting from 0 RPM, so 30–60 s is recommended for a full purge.",
+  "hintModeExtraSilent": "Built-in ultra-low-power mode: ASUS Silent profile (0 RPM at idle), powersave governor + balance_power EPP (race-to-idle tuned), GPU Eco (iGPU only), 60 Hz refresh rate, Overdrive off, and Adaptive Backlight level 2.",
   "hintModeSilent": "Stock ASUS Quiet ACPI profile: quiet firmware fan curve (0 RPM at idle), low power limits, and power-saving EPP with no software overrides.",
   "hintModeBalanced": "Stock ASUS Balanced ACPI profile: factory balance between acoustics, temperatures, and everyday performance.",
   "hintModeTurbo": "Stock ASUS Performance ACPI profile: maximum factory power limits, aggressive fan curves, and performance EPP for heavy loads and gaming.",
@@ -239,7 +239,7 @@
   "hintModeDisplay": "Automatically sets the internal laptop display refresh rate (60 Hz, max Hz, or automatic by power source) when this mode is activated.",
   "hintModeOverdrive": "Enables or disables ASUS Panel Overdrive (faster pixel response time for gaming; disabling saves a tiny amount of panel power).",
   "hintApplyCustomFans": "When enabled, applies your custom 8-point fan curves below instead of the ASUS firmware fan curves.",
-  "hintApplyPowerLimits": "When enabled, enforces custom CPU/GPU PPT wattage limits (separately for AC and Battery) and optional RTX clock ceiling.",
+  "hintApplyPowerLimits": "When enabled, enforces custom CPU/GPU PPT wattage limits and optional RTX clock ceiling for this mode.",
   "hintPptSource": "Switch between editing power limits applied while plugged in (AC) and while running on battery.",
   "hintModeIcon": "Pick a Nerd Font icon shown for this mode in the panel and in the top bar button.",
   "hintIconsOnly": "Displays compact mode icons instead of full mode names, and shows the active mode icon on the top bar button.",
@@ -264,5 +264,6 @@
   "powerOther": "Other (display, USB, RAM, VRM)",
   "powerDisplay": "Built-in display",
   "powerKbd": "Keyboard backlight",
-  "powerUsb": "Active USB"
+  "powerUsb": "Active USB",
+  "fanPresetLabel": "Preset:"
 }

@@ -11,11 +11,11 @@ Column {
   required property var hardware
   required property var strings
   property string section: "fans"
-  property string powerGroup: "ppt"
   property int selectedMode: 0
   property bool iconOnlyModes: false
   property bool writable: false
   property bool busy: false
+  property bool draggingCurve: false
   property var draft: null
   property var stagedCurves: ({})
   readonly property bool dirty: draft !== null
@@ -46,14 +46,30 @@ Column {
     while (host && typeof host.clearHint !== "function") host = host.parent
     if (host) host.clearHint(owner)
   }
+  function baseName(base) {
+    return ["Balanced", "Turbo", "Silent"][base ?? 0] ?? "Balanced"
+  }
+  function effectiveBoost(m) {
+    if (m?.cpu_boost) return m.cpu_boost
+    if (root.builtin) {
+      if (m?.base === 2) return "efficient"
+      if (m?.base === 1) return "max"
+      return "balanced"
+    }
+    return "default"
+  }
+  function effectiveGovernor(m) {
+    if (m?.cpu_governor) return m.cpu_governor
+    if (root.builtin && (root.hardware.governors ?? []).includes("powersave")) return "powersave"
+    return "default"
+  }
   function modeHint(m) {
     if (!m) return t("hintPerformanceModes")
     if (m.id === 3) return t("hintModeExtraSilent")
     if (m.id === 2) return t("hintModeSilent")
     if (m.id === 0) return t("hintModeBalanced")
     if (m.id === 1) return t("hintModeTurbo")
-    const baseName = ["Balanced", "Turbo", "Silent"][m.base ?? 0] ?? "Balanced"
-    return t("hintModeCustom").arg(baseName)
+    return t("hintModeCustom").arg(baseName(m.base))
   }
   function modeIcon(m) {
     if (m?.icon) return m.icon
@@ -83,10 +99,13 @@ Column {
   }
 
   function stagePower(name, value) {
-    const group = name.startsWith("nv_") ? "nv" : root.powerGroup
+    const group = name.startsWith("nv_") ? "nv" : "ppt"
     const values = Object.assign({}, root.mode[group] ?? {})
     values[name] = value
     root.stage(group, values)
+    if (name !== "nv_temp_target" && root.mode.power_apply !== true) {
+      root.stage("power_apply", true)
+    }
   }
 
   function stageCurve(fan, value) {
@@ -95,19 +114,38 @@ Column {
     next[fan] = value
     root.stagedCurves = next
     root.stage("fan_" + fan, value)
+    if (root.mode.fans_apply !== true) root.stage("fans_apply", true)
   }
 
   function bounded(value, limit) {
     return Math.max(limit.min, Math.min(limit.max, value))
   }
 
+  function stockPowerApprox(name, base, limit) {
+    if (!limit) return 0
+    if (name === "ppt_pl1_spl") {
+      if (base === 2) return root.bounded(Math.round(limit.current * 0.72), limit)
+      if (base === 1) return root.bounded(Math.round(limit.current * 1.3), limit)
+      return root.bounded(limit.current, limit)
+    }
+    if (base === 2) return limit.min
+    if (base === 1) return limit.max
+    return root.bounded(Math.round((limit.min + limit.max) / 2), limit)
+  }
+  function stockTempApprox(base) {
+    if (base === 2) return 90
+    if (base === 1) return 95
+    return 94
+  }
   function limits(name) {
     const limit = attrs[name]
     if (!limit) return null
-    const group = name.startsWith("nv_") ? "nv" : root.powerGroup
-    const fallback = group === "ppt_battery" ? mode.ppt?.[name] : undefined
+    const group = name.startsWith("nv_") ? "nv" : "ppt"
     const values = mode[group]
-    return { min: limit.min, max: limit.max, current: root.bounded(values?.[name] ?? fallback ?? limit.current, limit) }
+    if (name !== "nv_temp_target" && root.mode.power_apply !== true) {
+      return { min: limit.min, max: limit.max, current: root.stockPowerApprox(name, root.mode.base, limit) }
+    }
+    return { min: limit.min, max: limit.max, current: root.bounded(values?.[name] ?? limit.current, limit) }
   }
 
   function submit() {
@@ -121,9 +159,6 @@ Column {
       const group = attr.startsWith("nv_") ? "nv" : "ppt"
       const limit = root.attrs[attr]
       next[group][attr] = root.bounded(root.draft[group]?.[attr] ?? limit.current, limit)
-      if (group === "ppt" && root.draft.ppt_battery?.[attr] != null) {
-        next.ppt_battery[attr] = root.bounded(root.draft.ppt_battery[attr], limit)
-      }
     }
     if (next.cpu_temp != null) {
       next.cpu_temp = next.cpu_temp === 96 ? null
@@ -141,6 +176,43 @@ Column {
     title: root.t("performanceModes")
     hint: root.t("hintPerformanceModes")
 
+    headerRight: [
+      Rectangle {
+        readonly property var activeModeObj: (root.catalog?.modes ?? []).find(m => m.id === root.catalog?.mode)
+        visible: activeModeObj != null
+        anchors.verticalCenter: parent.verticalCenter
+        implicitWidth: activePillRow.implicitWidth + Style.space(10)
+        implicitHeight: Style.space(20)
+        radius: Math.max(2, Style.cornerRadius - 2)
+        color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
+        border.width: 1
+        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
+
+        Row {
+          id: activePillRow
+          anchors.centerIn: parent
+          spacing: Style.space(5)
+
+          Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(6)
+            height: Style.space(6)
+            radius: width / 2
+            color: Commons.Color.accent
+          }
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.parent.activeModeObj?.name ?? ""
+            textFormat: Text.PlainText
+            color: Commons.Color.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+        }
+      }
+    ]
+
     GridLayout {
       width: parent.width
       columns: {
@@ -155,6 +227,7 @@ Column {
         delegate: Button {
           id: edModeBtn
           required property var modelData
+          readonly property bool isRunning: modelData.id === root.catalog?.mode
           Layout.fillWidth: true
           Layout.preferredWidth: 1
           implicitHeight: Style.space(30)
@@ -165,6 +238,27 @@ Column {
           focusable: true
           enabled: !root.busy
           onClicked: root.selectMode(modelData.id)
+
+          Rectangle {
+            visible: edModeBtn.isRunning
+            anchors.fill: parent
+            radius: Style.cornerRadius
+            color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, edModeBtn.selected ? 0.14 : 0.10)
+            border.width: 1
+            border.color: Commons.Color.accent
+          }
+          Rectangle {
+            visible: edModeBtn.isRunning
+            width: Style.space(6)
+            height: Style.space(6)
+            radius: width / 2
+            color: Commons.Color.accent
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: Style.space(4)
+            anchors.rightMargin: Style.space(4)
+          }
+
           HoverHandler {
             onHoveredChanged: {
               if (hovered) root.showHint(modelData.name, root.modeHint(modelData), edModeBtn)
@@ -322,6 +416,40 @@ Column {
       }
     ]
 
+    RowLayout {
+      visible: root.editable
+      width: parent.width
+      spacing: Style.spacing.xs
+
+      Text {
+        text: root.t("fanPresetLabel")
+        textFormat: Text.PlainText
+        color: Commons.Color.popups.text
+        opacity: 0.72
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+
+      Repeater {
+        model: [
+          { base: 2, label: "Silent" },
+          { base: 0, label: "Balanced" },
+          { base: 1, label: "Turbo" }
+        ]
+        delegate: Button {
+          required property var modelData
+          Layout.fillWidth: true
+          implicitHeight: Style.space(26)
+          fontSize: Style.font.caption
+          text: modelData.label
+          bordered: true
+          focusable: true
+          enabled: root.editable
+          onClicked: root.command(["mode-factory", root.selectedMode, "base", modelData.base], true)
+        }
+      }
+    }
+
     Repeater {
       model: root.hardware.laptop?.fans ?? []
       delegate: FanCurve {
@@ -334,6 +462,7 @@ Column {
         lineColor: modelData === "cpu" ? Commons.Color.accent
           : modelData === "gpu" ? Commons.Color.popups.text : Commons.Color.urgent
         enabled: root.editable
+        onDraggingChangedByUser: active => root.draggingCurve = active
         onChanged: curve => root.stageCurve(modelData, curve)
       }
     }
@@ -392,7 +521,7 @@ Column {
         label: root.t("cpuBoost")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.mode.cpu_boost ?? "default"
+        value: root.effectiveBoost(root.mode)
         options: [
           { value: "default", label: root.t("choiceDefault") },
           { value: "disabled", label: root.t("off") },
@@ -419,7 +548,7 @@ Column {
         label: root.t("cpuGovernor")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.mode.cpu_governor ?? "default"
+        value: root.effectiveGovernor(root.mode)
         options: [
           { value: "default", label: root.t("choiceDefault") },
           { value: "powersave", label: root.t("govPowersave") },
@@ -466,11 +595,13 @@ Column {
       unit: "°C"
       currentPrefix: root.t("currentValue")
       hasCurrent: (root.mode.cpu_temp ?? 96) < 96
-      unsetLabel: root.t("choiceDefault")
+      unsetLabel: root.builtin
+        ? ("~" + Commons.I18n.formatNumber(root.stockTempApprox(root.mode.base), 0) + " °C · BIOS")
+        : root.t("choiceDefault")
       limits: root.attrs.ppt_pl1_spl && root.safety.cpu_temp_min != null ? {
         min: root.safety.cpu_temp_min, max: root.safety.cpu_temp_max,
         current: hasCurrent ? Math.min(root.mode.cpu_temp, root.safety.cpu_temp_max)
-          : Math.round((root.safety.cpu_temp_min + root.safety.cpu_temp_max) / 2)
+          : root.stockTempApprox(root.mode.base)
       } : null
       writable: root.editable
       stageOnly: true
@@ -562,38 +693,6 @@ Column {
       }
     ]
 
-    RowLayout {
-      id: pptSourceRow
-      width: parent.width
-      visible: root.mode.power_apply === true
-      spacing: Style.spacing.xs
-      HoverHandler {
-        onHoveredChanged: {
-          if (hovered) root.showHint(root.t("cpuGpuLimits"), root.t("hintPptSource"), pptSourceRow)
-          else root.hideHint(pptSourceRow)
-        }
-      }
-      Repeater {
-        model: [
-          { value: "ppt", label: root.t("pluggedIn") },
-          { value: "ppt_battery", label: root.t("onBattery") }
-        ]
-        delegate: Button {
-          required property var modelData
-          Layout.fillWidth: true
-          Layout.preferredWidth: 1
-          implicitHeight: Style.space(28)
-          fontSize: Style.font.bodySmall
-          text: modelData.label
-          selected: root.powerGroup === modelData.value
-          bordered: true
-          focusable: true
-          enabled: root.editable
-          onClicked: root.powerGroup = modelData.value
-        }
-      }
-    }
-
     Repeater {
       model: [
         ["ppt_pl1_spl", root.t("pptSpl"), root.t("hintPptSpl")],
@@ -606,13 +705,19 @@ Column {
       delegate: LimitRow {
         required property var modelData
         width: parent.width
-        visible: root.mode.power_apply === true && root.limits(modelData[0]) != null
+        visible: root.limits(modelData[0]) != null
+        opacity: root.mode.power_apply === true ? 1.0 : 0.68
         label: modelData[1]
         hint: modelData[2]
         unit: "W"
         currentPrefix: root.t("currentValue")
+        hasCurrent: root.mode.power_apply === true
+        unsetLabel: {
+          const lim = root.limits(modelData[0])
+          return lim ? ("~" + Commons.I18n.formatNumber(lim.current, 0) + " W · BIOS") : ("BIOS · " + root.baseName(root.mode.base))
+        }
         limits: root.limits(modelData[0])
-        writable: root.editable && root.mode.power_apply === true
+        writable: root.editable
         stageOnly: true
         onEdited: value => root.stagePower(modelData[0], value)
       }
@@ -620,7 +725,8 @@ Column {
 
     LimitRow {
       width: parent.width
-      visible: root.mode.power_apply === true && root.hardware.gpu_available === true
+      visible: root.hardware.gpu_available === true
+      opacity: root.mode.power_apply === true ? 1.0 : 0.68
       label: root.t("gpu-clock")
       hint: root.t("hintGpuClock")
       unit: "MHz"
@@ -634,13 +740,16 @@ Column {
         const max = liveRange?.max ?? 2100
         return { min: min, max: max, current: root.bounded(root.mode.gpu_clock_max ?? max, { min: min, max: max }) }
       }
-      writable: root.editable && root.mode.power_apply === true
+      writable: root.editable
       stageOnly: true
-      onEdited: value => root.stage("gpu_clock_max", value)
+      onEdited: value => {
+        root.stage("gpu_clock_max", value)
+        if (root.mode.power_apply !== true) root.stage("power_apply", true)
+      }
     }
 
     Button {
-      visible: root.mode.power_apply === true && root.mode.gpu_clock_max != null
+      visible: root.mode.gpu_clock_max != null
       text: root.t("resetClock")
       implicitHeight: Style.space(28)
       fontSize: Style.font.bodySmall
