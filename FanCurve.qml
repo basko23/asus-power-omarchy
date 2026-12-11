@@ -11,10 +11,10 @@ Item {
   property color lineColor: Commons.Color.accent
   signal changed(var curve)
 
-  readonly property real marginLeft: Style.space(42)
-  readonly property real marginRight: Style.space(16)
-  readonly property real marginTop: Style.space(30)
-  readonly property real marginBottom: Style.space(28)
+  readonly property real marginLeft: Style.space(40)
+  readonly property real marginRight: Style.space(14)
+  readonly property real marginTop: Style.space(32)
+  readonly property real marginBottom: Style.space(26)
   readonly property real plotWidth: Math.max(1, width - marginLeft - marginRight)
   readonly property real plotHeight: Math.max(1, height - marginTop - marginBottom)
   readonly property int firstTemp: safety.fan_temp_min ?? 20
@@ -22,32 +22,43 @@ Item {
   property int point: -1
   property int hoveredPoint: -1
   property var dragCurve: null
+  property bool fineStep: false
+  readonly property int dragStep: fineStep ? 1 : 5
+  readonly property bool dragging: point >= 0
+  signal draggingChangedByUser(bool active)
 
-  implicitHeight: Style.space(192)
+  implicitHeight: Style.space(212)
   visible: !!(curve && curve.length === 16)
 
   function xFor(value) {
-    return marginLeft + (value - firstTemp) * plotWidth / (lastTemp - firstTemp)
+    const clamped = Math.max(firstTemp, Math.min(lastTemp, value))
+    return marginLeft + (clamped - firstTemp) * plotWidth / (lastTemp - firstTemp)
   }
   function yFor(value) {
-    return marginTop + (100 - value) * plotHeight / 100
+    const clamped = Math.max(0, Math.min(100, value))
+    return marginTop + (100 - clamped) * plotHeight / 100
   }
   function floorFor(index, temperature) {
-    if (index === 7) return 100
-    return Math.min(100, (safety.fan_min_duty ?? 20)
-      + 2 * Math.max(0, temperature - (safety.fan_ramp_start ?? 55)))
+    return Math.min(100, (safety.fan_min_duty ?? 0)
+      + 2 * Math.max(0, temperature - (safety.fan_ramp_start ?? 75)))
   }
   function updatePoint(x, y) {
     const points = root.dragCurve.slice()
-    const temp = Math.round(root.firstTemp + (x - root.marginLeft) * (root.lastTemp - root.firstTemp) / root.plotWidth)
-    const duty = Math.round(100 - (y - root.marginTop) * 100 / root.plotHeight)
-    const minTemp = point === 0 ? root.firstTemp : points[point - 1]
-    const maxTemp = point === 7 ? root.lastTemp : points[point + 1]
+    const step = root.dragStep
+    const rawTemp = root.firstTemp + (x - root.marginLeft) * (root.lastTemp - root.firstTemp) / root.plotWidth
+    const rawDuty = 100 - (y - root.marginTop) * 100 / root.plotHeight
+    const temp = Math.round(rawTemp / step) * step
+    const duty = Math.round(rawDuty / step) * step
+    const minGap = root.fineStep ? 1 : 2
+    const minTemp = point === 0 ? root.firstTemp : Math.min(root.lastTemp - (7 - point) * minGap, points[point - 1] + minGap)
+    const maxTemp = point === 7 ? root.lastTemp : Math.max(minTemp, points[point + 1] - minGap)
     points[point] = Math.max(minTemp, Math.min(maxTemp, temp))
     const lower = Math.max(root.floorFor(point, points[point]), point === 0 ? 0 : points[point + 7])
     const upper = point === 7 ? 100 : points[point + 9]
     points[point + 8] = Math.max(lower, Math.min(upper, duty))
-    for (let i = point + 1; i < 8; ++i) points[i + 8] = Math.max(points[i + 8], points[i + 7])
+    for (let i = point + 1; i < 8; ++i) {
+      points[i + 8] = Math.max(points[i + 8], root.floorFor(i, points[i]), points[i + 7])
+    }
     root.dragCurve = points
   }
 
@@ -59,6 +70,13 @@ Item {
   onWidthChanged: graph.requestPaint()
   onHeightChanged: graph.requestPaint()
   onEnabledChanged: graph.requestPaint()
+  onVisibleChanged: {
+    if (!visible && point >= 0) {
+      dragCurve = null
+      point = -1
+      draggingChangedByUser(false)
+    }
+  }
 
   Connections {
     target: Commons.Color
@@ -90,31 +108,46 @@ Item {
       ctx.font = "bold " + Style.font.bodySmall + "px " + Style.font.family
       ctx.fillStyle = fg
       ctx.textAlign = "left"
-      ctx.fillText(root.title, Style.space(10), Style.space(18))
+      ctx.fillText(root.title, root.marginLeft, Style.space(19))
 
-      ctx.font = Style.font.bodySmall + "px " + Style.font.family
-      ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.16)
+      const leftX = Math.floor(root.marginLeft) + 0.5
+      const rightX = Math.floor(root.width - root.marginRight) + 0.5
+      const topY = Math.floor(root.marginTop) + 0.5
+      const bottomY = Math.floor(root.yFor(0)) + 0.5
+
+      ctx.font = Style.font.caption + "px " + Style.font.family
       ctx.lineWidth = 1
       ctx.textAlign = "right"
-      for (let duty = 0; duty <= 100; duty += 25) {
-        const y = root.yFor(duty)
+      for (let duty = 0; duty <= 100; duty += 10) {
+        const y = Math.floor(root.yFor(duty)) + 0.5
+        const isMajor = duty % 20 === 0
+        ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, isMajor ? 0.22 : 0.08)
         ctx.beginPath()
-        ctx.moveTo(root.marginLeft, y)
-        ctx.lineTo(root.width - root.marginRight, y)
+        ctx.moveTo(leftX, y)
+        ctx.lineTo(rightX, y)
         ctx.stroke()
-        ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.72)
-        ctx.fillText(duty + "%", root.marginLeft - Style.space(6), y + Style.space(4))
+        if (isMajor) {
+          ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.72)
+          ctx.fillText(duty + "%", root.marginLeft - Style.space(6), y + Style.space(3))
+        }
       }
       ctx.textAlign = "center"
-      for (const temp of [30, 50, 70, 90]) {
-        const x = root.xFor(temp)
+      for (let temp = root.firstTemp; temp <= root.lastTemp; temp += 5) {
+        const x = Math.floor(root.xFor(temp)) + 0.5
+        const isMajor = (temp - root.firstTemp) % 15 === 0
+        ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, isMajor ? 0.22 : 0.08)
         ctx.beginPath()
-        ctx.moveTo(x, root.marginTop)
-        ctx.lineTo(x, root.yFor(0))
+        ctx.moveTo(x, topY)
+        ctx.lineTo(x, bottomY)
         ctx.stroke()
-        ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.72)
-        ctx.fillText(temp + "°", x, root.yFor(0) + Style.space(16))
+        if (isMajor) {
+          ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.72)
+          ctx.fillText(temp + "°", x, bottomY + Style.space(15))
+        }
       }
+      // Crisp outer frame aligned exactly to the grid
+      ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.28)
+      ctx.strokeRect(leftX, topY, rightX - leftX, bottomY - topY)
 
       const points = root.dragCurve ?? root.curve
       if (!points || points.length !== 16) return
@@ -162,57 +195,125 @@ Item {
       if (activeIdx >= 0) {
         const readout = Commons.I18n.formatNumber(points[activeIdx], 0) + " °C  ·  "
           + Commons.I18n.formatNumber(points[activeIdx + 8], 0) + "%"
+        const rightPad = root.enabled ? (root.marginRight + stepPill.width + Style.space(8)) : root.marginRight
         ctx.fillStyle = root.lineColor
         ctx.textAlign = "right"
         ctx.font = "bold " + Style.font.bodySmall + "px " + Style.font.family
-        ctx.fillText(readout, root.width - Style.space(10), Style.space(18))
-
-        // Floating callout pill right above the hovered/dragged point
-        const px = root.xFor(points[activeIdx])
-        const py = root.yFor(points[activeIdx + 8])
-        ctx.font = "bold " + Style.font.caption + "px " + Style.font.family
-        const tw = ctx.measureText(readout).width
-        const bw = tw + Style.space(12)
-        const bh = Style.space(20)
-        const bx = Math.max(root.marginLeft, Math.min(root.width - root.marginRight - bw, px - bw / 2))
-        const by = py - bh - Style.space(10) < root.marginTop ? py + Style.space(10) : py - bh - Style.space(10)
-        ctx.fillStyle = Commons.Color.tooltip.background
-        ctx.strokeStyle = root.lineColor
-        ctx.lineWidth = 1.2
-        ctx.beginPath()
-        ctx.roundedRect(bx, by, bw, bh, 4, 4)
-        ctx.fill()
-        ctx.stroke()
-        ctx.fillStyle = Commons.Color.tooltip.text
-        ctx.textAlign = "center"
-        ctx.fillText(readout, bx + bw / 2, by + bh * 0.68)
+        ctx.fillText(readout, root.width - rightPad, Style.space(19))
       }
+    }
+  }
+
+  Rectangle {
+    id: stepPill
+    visible: root.enabled
+    z: 15
+    anchors.top: parent.top
+    anchors.topMargin: Style.space(6)
+    anchors.right: parent.right
+    anchors.rightMargin: root.marginRight
+    implicitWidth: stepPillText.implicitWidth + Style.space(12)
+    implicitHeight: Style.space(20)
+    radius: Math.max(2, Style.cornerRadius - 2)
+    color: root.fineStep
+      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+      : (stepPillMouse.containsMouse
+        ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+    border.width: 1
+    border.color: root.fineStep
+      ? Commons.Color.accent
+      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.18)
+
+    Text {
+      id: stepPillText
+      anchors.centerIn: parent
+      text: root.fineStep ? "±1" : "±5"
+      textFormat: Text.PlainText
+      color: root.fineStep ? Commons.Color.accent : Commons.Color.popups.text
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+      font.bold: true
+    }
+
+    MouseArea {
+      id: stepPillMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.fineStep = !root.fineStep
+    }
+  }
+
+  Rectangle {
+    id: pointTooltip
+    readonly property var pts: root.dragCurve ?? root.curve
+    readonly property int activeIdx: root.point >= 0 ? root.point : root.hoveredPoint
+    readonly property bool hasPoint: activeIdx >= 0 && pts && pts.length === 16
+    visible: hasPoint
+    z: 10
+    implicitWidth: tooltipText.implicitWidth + Style.space(12)
+    implicitHeight: tooltipText.implicitHeight + Style.space(8)
+    radius: Math.max(2, Style.cornerRadius - 2)
+    color: Commons.Color.tooltip.background
+    border.width: 1
+    border.color: root.lineColor
+    x: {
+      if (!hasPoint) return 0
+      const px = root.xFor(pts[activeIdx])
+      return Math.max(root.marginLeft, Math.min(root.width - root.marginRight - width, px - width / 2))
+    }
+    y: {
+      if (!hasPoint) return 0
+      const py = root.yFor(pts[activeIdx + 8])
+      const above = py - height - Style.space(10)
+      return above < root.marginTop ? py + Style.space(10) : above
+    }
+
+    Text {
+      id: tooltipText
+      anchors.centerIn: parent
+      text: pointTooltip.hasPoint
+        ? (Commons.I18n.formatNumber(pointTooltip.pts[pointTooltip.activeIdx], 0) + " °C  ·  "
+          + Commons.I18n.formatNumber(pointTooltip.pts[pointTooltip.activeIdx + 8], 0) + "%")
+        : ""
+      textFormat: Text.PlainText
+      color: Commons.Color.tooltip.text
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+      font.bold: true
     }
   }
 
   MouseArea {
     anchors.fill: parent
     hoverEnabled: true
-    enabled: root.enabled && root.visible
-    cursorShape: root.point >= 0 ? Qt.ClosedHandCursor
+    enabled: root.visible
+    preventStealing: root.enabled && (root.point >= 0 || root.hoveredPoint >= 0)
+    cursorShape: !root.enabled ? (root.hoveredPoint >= 0 ? Qt.PointingHandCursor : Qt.ArrowCursor)
+      : root.point >= 0 ? Qt.ClosedHandCursor
       : root.hoveredPoint >= 0 ? Qt.OpenHandCursor : Qt.ArrowCursor
 
     function findNearest(x, y) {
-      if (!root.curve || root.curve.length !== 16) return -1
+      const pts = root.dragCurve ?? root.curve
+      if (!pts || pts.length !== 16) return -1
       let nearest = -1
-      let distance = Style.space(20)
+      let distance = Style.space(22)
       for (let i = 0; i < 8; ++i) {
-        const d = Math.hypot(x - root.xFor(root.curve[i]), y - root.yFor(root.curve[i + 8]))
+        const d = Math.hypot(x - root.xFor(pts[i]), y - root.yFor(pts[i + 8]))
         if (d <= distance) { nearest = i; distance = d }
       }
       return nearest
     }
 
     onPressed: function(event) {
+      if (!root.enabled) { event.accepted = false; return }
       const nearest = findNearest(event.x, event.y)
       if (nearest < 0) { event.accepted = false; return }
+      event.accepted = true
       root.point = nearest
       root.dragCurve = root.curve.slice()
+      root.draggingChangedByUser(true)
     }
     onPositionChanged: function(event) {
       if (root.point >= 0) root.updatePoint(event.x, event.y)
@@ -223,10 +324,12 @@ Item {
       if (root.dragCurve !== null) root.changed(root.dragCurve)
       root.dragCurve = null
       root.point = -1
+      root.draggingChangedByUser(false)
     }
     onCanceled: {
       root.dragCurve = null
       root.point = -1
+      root.draggingChangedByUser(false)
     }
   }
 }
