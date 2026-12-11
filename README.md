@@ -11,15 +11,26 @@ Native **Omarchy Shell (Quickshell)** plugin and Rust hardware controller for **
 
 ## Install / Update / Uninstall
 
-### Install (`v1.0.12`)
+### Option 1 — Via Omarchy Plugin Marketplace (Simplest, No SHA Needed)
 
-Copy the 40-character verified commit SHA from the [Omarchy Plugin Marketplace](https://omarchyplugins.com/) listing (or the [latest GitHub Release](https://github.com/basko23/asus-power-omarchy/releases/latest)) and replace `COMMIT_SHA`:
+Install **ASUS Power Management** from the [Omarchy Plugin Marketplace](https://omarchyplugins.com/plugin.html?id=io.github.basko23.asus-power), then run one command to build and enable the system helper directly from your verified Marketplace snapshot:
+
+```sh
+~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh install
+```
+
+### Option 2 — Direct From GitHub Release (Ready-to-Copy Command)
+
+Every [GitHub Release](https://github.com/basko23/asus-power-omarchy/releases/latest) includes a ready-to-copy install/update command with the exact 40-character verified commit SHA already filled in (no manual replacement required):
 
 ```sh
 git clone https://github.com/basko23/asus-power-omarchy.git && cd asus-power-omarchy && git checkout --detach COMMIT_SHA && ./install.sh install
 ```
 
 ### Update
+
+- **Marketplace snapshot:** update the plugin in Omarchy Settings, then re-run `~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh install`.
+- **Git clone:** copy the ready-to-paste Update command from the [latest GitHub Release](https://github.com/basko23/asus-power-omarchy/releases/latest), or run:
 
 ```sh
 cd asus-power-omarchy && git fetch origin && git checkout --detach COMMIT_SHA && ./install.sh install
@@ -52,23 +63,23 @@ cd asus-power-omarchy && ./install.sh uninstall
 ### Performance Modes & Power Tuning
 - **4 Built-in System Modes (read-only):**
   - **`Extra Silent`** (`󰖔`) — ultra-low-power mode: ASUS `quiet` profile (0 RPM at idle), `powersave` governor + `balance_power` EPP (race-to-idle tuned from real `BAT0` wattage benchmarks), GPU `Eco` (iGPU only), 60 Hz display refresh, Overdrive off, and AMD Adaptive Backlight level `2`.
-  - **`Silent`** (`󰌪`), **`Balanced`** (`󰾅`), **`Turbo`** (``) — 1:1 stock ASUS ACPI `platform_profile` modes (`quiet`, `balanced`, `performance`) without software overrides.
-- **Unlimited Custom Modes (up to 16):** clone any mode, pick a custom Nerd Font icon, and bind per-mode CPU Boost/EPP, Governor, CPU frequency ceiling (with bounded readback and atomic multi-policy rollback), SMU thermal target (75–95 °C), separate AC/Battery PPT wattage limits (`SPL`, `SPPT`, `FPPT`, `APU`, `Platform`), RTX clock cap, PCIe ASPM policy, GPU mode, display refresh rate, Panel Overdrive, and AMD Adaptive Backlight (ABM).
+  - **`Silent`** (`󰌪`), **`Balanced`** (`󰾅`), **`Turbo`** (``) — 1:1 stock ASUS ACPI `platform_profile` modes (`quiet`, `balanced`, `performance`, supporting both legacy `/sys/firmware/acpi/platform_profile` and Linux 6.14+/7.x `/sys/class/platform-profile/*/profile`) without software overrides.
+- **Unlimited Custom Modes (up to 16):** clone any mode, pick a custom Nerd Font icon, and bind per-mode CPU Boost/EPP, Governor, CPU frequency ceiling (with bounded readback and atomic multi-policy rollback), SMU thermal target (75–95 °C), PPT wattage limits (`SPL`, `SPPT`, `FPPT`, `APU`, `Platform`), RTX clock cap, PCIe ASPM policy, GPU mode, display refresh rate, Panel Overdrive, and AMD Adaptive Backlight (ABM).
 - **Live Power Breakdown Tooltip:** hover the Battery / AC telemetry tile to see live CPU/APU wattage, dGPU draw/sleep state, remaining platform draw, display brightness & ABM level, keyboard backlight, and active USB peripherals.
 - **AMD Adaptive Backlight (ABM):** dedicated `Off / 1 / 2 / 3 / 4` control in Overview and Mode Editor for built-in AMD eDP displays (`panel_power_savings`).
 - **AC / Battery Auto-Switch:** automatically switches between your chosen plugged-in and battery modes when power changes.
 - **Compact Icons Mode:** toggle "Icons only" to show compact mode icons in the panel and display the active mode icon directly on the Omarchy top bar button.
 
 ### Cooling & Fans
-- **Interactive 8-Point Fan Curves** (`CPU`, `GPU`, `Mid`) with live drag callouts and factory curve reset.
-- **Fan Dust Purge:** spin all laptop fans at **100% max speed** for **10 / 20 / 30 seconds** with a live countdown, then automatically restore your active mode's fan curves.
-- **Safety Guardrails:** curves are strictly monotonic and always reach 100% by 95 °C.
+- **Interactive 8-Point Fan Curves** (`CPU`, `GPU`, `Mid`) on a crisp 20–95 °C grid with live hover tooltips on all modes, `±5` / `±1` step toggle, one-click `Silent / Balanced / Turbo` firmware curve presets, and real cached BIOS curves.
+- **Fan Dust Purge:** spin all laptop fans at **100% max speed** for **20 / 30 / 60 seconds** with a live countdown, then automatically reload factory curves and restore your active mode.
+- **Safety Guardrails:** curves remain strictly monotonic with a gentle high-temperature floor without locking the final point to 100%.
 
 ### Hybrid Graphics (`FW` / `Cardwire` / `SGX`)
 - One-click switching between **Eco**, **Standard**, **Optimized**, **Smart** (Cardwire), and **Ultimate** (MUX laptops).
 - **Cardwire Smart App Allowlist:** choose which apps may wake the NVIDIA RTX GPU while everything else stays on the iGPU at 0 W.
 - **RTX Sleep in Standard (`AQ_DRM_DEVICES` + Mesa EGL):** one-click toggle writing `~/.config/uwsm/env.d/80-asus-power-igpu`, which dynamically resolves the stable iGPU PCI path at login to a colon-free `/dev/dri/cardN` node and selects `50_mesa.json` for EGL so Hyprland stops waking `/dev/nvidia0` and the RTX enters `D3cold` (`0 W`) in Standard mode while Vulkan/Proton games still see it.
-- **Zero-Wake Telemetry & Smart Battery Guard:** NVIDIA telemetry is only queried when PCIe runtime status is `active`, never waking a sleeping dGPU. In `Standard` mode on battery, `nvidia-powerd.service` is automatically paused on laptops whose firmware reports unsupported DC power limits (and resumed on AC), while laptops with DC Dynamic Boost support remain untouched.
+- **Zero-Wake D3cold Telemetry & Smart Battery Guard:** NVIDIA telemetry backs off automatically for 30 seconds when the GPU is idle (`0%`, no active `/dev/nvidia*` clients) so even an open panel never blocks `D3cold` sleep. In `Standard` mode on battery, `nvidia-powerd.service` is automatically paused on laptops whose firmware reports unsupported DC power limits (and resumed on AC), while laptops with DC Dynamic Boost support remain untouched.
 
 ### Keyboard, Aura RGB & Special Keys
 - **Brightness (`Off / 1 / 2 / 3`)**, static/dynamic Aura effects (`static`, `breathe`, `rainbow`, `pulse`, etc.) via `asusd` or direct USB HID (`0x5D`) fallback, and 4-zone color control.

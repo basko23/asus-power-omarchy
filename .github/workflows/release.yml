@@ -40,7 +40,26 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          SHA="$(git rev-parse HEAD)"
+          cat > release_notes.md <<EOF
+          ## Install (${TAG})
+
+          **Option 1 — From [Omarchy Plugin Marketplace](https://omarchyplugins.com/plugin.html?id=io.github.basko23.asus-power)** (no SHA needed):
+          \`\`\`sh
+          ~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh install
+          \`\`\`
+
+          **Option 2 — Direct from Git (pinned to verified commit \`${SHA}\`):**
+          \`\`\`sh
+          git clone https://github.com/basko23/asus-power-omarchy.git && cd asus-power-omarchy && git checkout --detach ${SHA} && ./install.sh install
+          \`\`\`
+
+          **Update existing clone:**
+          \`\`\`sh
+          cd asus-power-omarchy && git fetch origin && git checkout --detach ${SHA} && ./install.sh install
+          \`\`\`
+          EOF
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "ASUS Power $TAG" --generate-notes
+            gh release create "$TAG" --title "ASUS Power Management $TAG" --notes-file release_notes.md --generate-notes
           fi
           gh release upload "$TAG" asus-power-omarchy-linux-x86_64 SHA256SUMS --clobber
