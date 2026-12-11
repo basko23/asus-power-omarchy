@@ -214,7 +214,13 @@ fn set_frequency(mhz: u32) -> Result<()> {
             return Err(format!("{}: {error}", path.display()));
         }
         applied.push((path.clone(), *old));
-        let actual = read::<u32>(path);
+        let mut actual = read::<u32>(path);
+        if !actual.is_some_and(|v| frequency_readback_ok(target, v, *p_min, *p_max, boost_enabled))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let _ = fs::write(path, format!("{target}\n"));
+            actual = read::<u32>(path);
+        }
         if !actual.is_some_and(|v| frequency_readback_ok(target, v, *p_min, *p_max, boost_enabled))
         {
             rollback_frequencies(&applied);
@@ -491,12 +497,103 @@ fn power_breakdown(total_w: Option<f64>, gpu_live: Option<&Gpu>, gpu_active: boo
     }
 }
 
+fn nvidia_render_node() -> Option<String> {
+    for entry in fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with("renderD") {
+            continue;
+        }
+        if read::<String>(entry.path().join("device/vendor")).as_deref() == Some("0x10de") {
+            return Some(format!("/dev/dri/{name}"));
+        }
+    }
+    None
+}
+
+fn has_active_nvidia_client() -> bool {
+    let render_node = nvidia_render_node();
+    let self_pid = std::process::id().to_string();
+    let Ok(procs) = fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in procs.flatten() {
+        let pid = entry.file_name();
+        let Some(pid_str) = pid.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) || pid_str == self_pid {
+            continue;
+        }
+        let Ok(fds) = fs::read_dir(entry.path().join("fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            let Ok(target) = fs::read_link(fd.path()) else {
+                continue;
+            };
+            let Some(path) = target.to_str() else {
+                continue;
+            };
+            if path == "/dev/nvidia0"
+                || path == "/dev/nvidia-uvm"
+                || render_node.as_deref() == Some(path)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn gpu_cooldown_path() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .join("asus-power-gpu-idle.ts")
+}
+
+fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn in_gpu_d3_cooldown(now: u64, until: Option<u64>, has_client: bool) -> bool {
+    !has_client && until.is_some_and(|t| now < t)
+}
+
 fn status() -> Status {
     let gpu_state = gpu_modes::status();
     let gpu_active = gpu_state["runtime"].as_str() == Some("active");
+    let cooldown_file = gpu_cooldown_path();
     let gpu_live = if gpu_active {
-        gpu().ok()
+        let now = now_epoch_secs();
+        let has_client = has_active_nvidia_client();
+        let until = read::<u64>(&cooldown_file);
+        if in_gpu_d3_cooldown(now, until, has_client) {
+            None
+        } else {
+            let live = gpu().ok();
+            // If the GPU is idle (0% util and no active /dev/nvidia* client), back off
+            // nvidia-smi polling for 30s so the NVIDIA driver (~15–20s autosuspend timer)
+            // can complete its D3cold transition instead of being kept awake by 3s polls.
+            if !has_client
+                && live
+                    .as_ref()
+                    .is_some_and(|g| g.utilization.unwrap_or(0) == 0)
+            {
+                let _ = fs::write(&cooldown_file, format!("{}\n", now + 30));
+            } else {
+                let _ = fs::remove_file(&cooldown_file);
+            }
+            live
+        }
     } else {
+        let _ = fs::remove_file(&cooldown_file);
         None
     };
     let total_w = total_power_w(gpu_live.as_ref());
@@ -606,7 +703,10 @@ fn gpu() -> Result<Gpu> {
     };
     Ok(Gpu {
         name: name.chars().take(96).collect(),
-        power: power.parse().ok(),
+        power: power
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (0.0..=300.0).contains(v)),
         power_limit: limit.parse().ok(),
         default_limit: watts(default),
         power_range: watts(min).zip(watts(max)).zip(watts(default)).and_then(
@@ -892,6 +992,14 @@ mod tests {
         assert!(limit.check(65).is_ok());
         assert!(limit.check(35).is_err());
         assert!(limit.check(81).is_err());
+    }
+
+    #[test]
+    fn gpu_d3_cooldown_skips_idle_poll_but_yields_to_active_clients() {
+        assert!(in_gpu_d3_cooldown(100, Some(115), false));
+        assert!(!in_gpu_d3_cooldown(115, Some(115), false));
+        assert!(!in_gpu_d3_cooldown(100, Some(115), true));
+        assert!(!in_gpu_d3_cooldown(100, None, false));
     }
 
     #[test]
