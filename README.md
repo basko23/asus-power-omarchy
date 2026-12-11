@@ -53,7 +53,7 @@ cd asus-power-omarchy && ./install.sh uninstall
 ## Preview
 
 <p align="center">
-  <img src="docs/screenshots/overview.png" alt="ASUS Power Management — Overview (Tokyo Night)" width="460">
+  <img src="docs/screenshots/preview.png" alt="ASUS Power Management — Overview, Fans, and Power (Tokyo Night)" width="100%">
 </p>
 
 ---
@@ -113,7 +113,7 @@ Designed for any Linux ASUS laptop exposing standard kernel interfaces (`asus-nb
 - **Zero Shell Execution:** the Rust backend never invokes `/bin/sh` or `bash`; every external helper uses an explicit absolute path (`/usr/bin/...`).
 - **Scoped Polkit Rule:** passwordless execution for active local `wheel` users is restricted strictly to routine hardware/mode subcommands on `/usr/local/bin/asus-power-omarchy`. Administrative operations (`system-install`, `system-uninstall`, `install-dep`, `polkit-install`, `polkit-remove`) always require an interactive administrator password prompt, and `system-uninstall` derives the user's home directory strictly from `PKEXEC_UID` / `SUDO_USER` (never from caller arguments).
 - **Strict Input Validation:** all JSON payloads use `#[serde(deny_unknown_fields)]`, bounded sizes, allowlisted package names (`asusctl`, `supergfxctl`, `cardwire`), and firmware-enforced min/max wattage and temperature ranges.
-- **Thermal & Fan Safety:** fan curves are clamped to safe monotonic ramps reaching 100% duty at critical temperatures; SMU thermal limits are clamped to 75–95 °C.
+- **Thermal & Fan Safety:** fan curves are clamped to safe monotonic ramps with a gentle high-temperature safety floor without forcing the final point to 100%; SMU thermal limits are clamped to 75–95 °C.
 
 ---
 
