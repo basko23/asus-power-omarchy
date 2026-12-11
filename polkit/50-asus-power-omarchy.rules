@@ -9,7 +9,7 @@ polkit.addRule(function(action, subject) {
         subject.active &&
         subject.isInGroup("wheel")) {
         var cmd = action.lookup("command_line") || "";
-        if (/^\/usr\/local\/bin\/asus-power-omarchy (mode-select|mode-add|mode-update|mode-remove|mode-cycle|mode-factory|fan-purge|gpu-select|gpu-engine|smart-app|overdrive|adaptive-backlight|frequency|boost|governor|preference|sustained|short|fast|apu-ppt|platform-ppt|dynamic-boost|gpu-temperature|gpu-power|gpu-power-reset|gpu-clock|gpu-clock-reset|ryzen-slow|ryzen-fast|ryzen-temp|profile-save|profile-forget|named-save|named-load|named-delete|thermal-target|aura-auto|aura-profile-save|aura-profile-apply|aura-profile-delete|aura-game-bind|gpu-auto|keys-set)(\s|$)/.test(cmd)) {
+        if (/^\/usr\/local\/bin\/asus-power-omarchy (mode-select|mode-add|mode-update|mode-remove|mode-cycle|mode-factory|fan-purge|gpu-select|gpu-engine|smart-app|overdrive|adaptive-backlight|frequency|boost|governor|preference|sustained|short|fast|apu-ppt|platform-ppt|dynamic-boost|gpu-temperature|gpu-power|gpu-power-reset|gpu-clock|gpu-clock-reset|ryzen-slow|ryzen-fast|ryzen-temp|profile-save|profile-forget|named-save|named-load|named-delete|thermal-target|aura-auto|aura-profile-save|aura-profile-apply|aura-profile-delete|aura-game-bind|gpu-auto|rog-key|fan-key)(\s|$)/.test(cmd)) {
             return polkit.Result.YES;
         }
     }

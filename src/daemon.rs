@@ -18,6 +18,17 @@ pub(crate) fn stopping() -> bool {
     STOP.load(Ordering::Relaxed)
 }
 
+pub(crate) fn sleep_interruptible(duration: std::time::Duration) {
+    let deadline = std::time::Instant::now() + duration;
+    while !stopping() {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        thread::sleep((deadline - now).min(std::time::Duration::from_millis(200)));
+    }
+}
+
 pub(crate) fn serve(main_loop: impl FnOnce() -> Result<()>) -> Result<()> {
     // The handler only writes an atomic flag. Hardware cleanup runs on the
     // regular controller thread after it observes the flag.

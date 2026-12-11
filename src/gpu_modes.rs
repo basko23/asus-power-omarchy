@@ -909,7 +909,7 @@ pub(crate) fn watch() {
                 deadline = Instant::now() + Duration::from_secs(15);
             }
         }
-        thread::sleep(Duration::from_secs(2));
+        crate::daemon::sleep_interruptible(Duration::from_secs(2));
     }
 }
 
