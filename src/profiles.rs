@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::thread;
 use std::time::{Duration, Instant};
 
 const DIRECTORY: &str = "/var/lib/asus-power-omarchy";
@@ -53,7 +52,7 @@ struct Profile {
 
 fn current_key() -> Option<String> {
     let source = if laptop::ac()? { "ac" } else { "battery" };
-    let profile = read::<String>(laptop::PLATFORM)?;
+    let profile = laptop::platform_profile()?;
     let profile = match profile.as_str() {
         "quiet" | "low-power" => "quiet",
         "balanced" => "balanced",
@@ -545,7 +544,7 @@ fn watch() -> Result<()> {
         } else {
             4
         };
-        thread::sleep(Duration::from_secs(sleep_s));
+        crate::daemon::sleep_interruptible(Duration::from_secs(sleep_s));
     }
     Ok(())
 }

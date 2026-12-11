@@ -11,7 +11,8 @@ const ASUSCTL: &str = "/usr/bin/asusctl";
 const SUPERGFXCTL: &str = "/usr/bin/supergfxctl";
 const CARDWIRE: &str = "/usr/bin/cardwire";
 const LED: &str = "/sys/class/leds/asus::kbd_backlight/brightness";
-pub(crate) const PLATFORM: &str = "/sys/firmware/acpi/platform_profile";
+const LEGACY_PLATFORM: &str = "/sys/firmware/acpi/platform_profile";
+const CLASS_PLATFORM: &str = "/sys/class/platform-profile";
 
 #[derive(Serialize)]
 pub(crate) struct Laptop {
@@ -67,6 +68,40 @@ pub(crate) fn charge_limit() -> Option<u32> {
     power_supply("Battery")
         .into_iter()
         .find_map(|path| read(path.join("charge_control_end_threshold")))
+}
+
+/// Locate the active kernel platform_profile sysfs file, supporting both the
+/// legacy `/sys/firmware/acpi/platform_profile` path and the modern Linux 6.14+
+/// `/sys/class/platform-profile/*/profile` class interface.
+pub(crate) fn platform_profile_path() -> Option<PathBuf> {
+    let legacy = Path::new(LEGACY_PLATFORM);
+    if legacy.exists() {
+        return Some(legacy.to_path_buf());
+    }
+    let mut entries: Vec<PathBuf> = fs::read_dir(CLASS_PLATFORM)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.join("profile").exists())
+        .collect();
+    entries.sort();
+    let preferred = entries.iter().find(|path| {
+        read::<String>(path.join("name"))
+            .is_some_and(|n| n.eq_ignore_ascii_case("asus-wmi") || n.eq_ignore_ascii_case("asus_wmi"))
+    });
+    preferred
+        .or_else(|| entries.first())
+        .map(|path| path.join("profile"))
+}
+
+pub(crate) fn platform_profile() -> Option<String> {
+    read(platform_profile_path()?)
+}
+
+pub(crate) fn set_platform_profile(value: &str) -> Result<()> {
+    let path = platform_profile_path().ok_or("Platform profile control is unavailable.")?;
+    fs::write(&path, format!("{value}\n"))
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn firmware_flag(name: &str) -> Option<u32> {
@@ -346,7 +381,7 @@ pub(crate) fn status() -> Laptop {
     };
     Laptop {
         model: read("/sys/class/dmi/id/product_name"),
-        profile: read(PLATFORM),
+        profile: platform_profile(),
         battery: power_supply("Battery")
             .into_iter()
             .find_map(|path| read(path.join("capacity"))),

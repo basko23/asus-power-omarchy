@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ASUS ROG and Fan special key listener ported from asus-power/keys.py.
 
-use crate::{Result, modes, read};
+use crate::{Result, laptop, modes};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -13,7 +13,6 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const KEYS_STATE: &str = "/var/lib/asus-power-omarchy/keys.json";
-const PLATFORM_PROFILE: &str = "/sys/firmware/acpi/platform_profile";
 const DEBOUNCE: Duration = Duration::from_millis(500);
 const FAN_WAIT: Duration = Duration::from_secs(1);
 const RESCAN: Duration = Duration::from_secs(10);
@@ -233,7 +232,7 @@ pub(crate) fn watch() {
         if let Some((deadline, ref initial_profile)) = pending_fan
             && Instant::now() >= deadline
         {
-            let current_profile = read::<String>(PLATFORM_PROFILE);
+            let current_profile = laptop::platform_profile();
             if current_profile == *initial_profile {
                 let cfg = load_config();
                 if cfg.fan_key == "next" {
@@ -319,7 +318,7 @@ pub(crate) fn watch() {
                 } else if ev.code == fan_code && now.duration_since(last_fan) >= DEBOUNCE {
                     last_fan = now;
                     if load_config().fan_key == "next" {
-                        pending_fan = Some((now + FAN_WAIT, read::<String>(PLATFORM_PROFILE)));
+                        pending_fan = Some((now + FAN_WAIT, laptop::platform_profile()));
                     }
                 }
             }

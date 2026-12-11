@@ -8,8 +8,8 @@ pub(crate) const CPU_TEMP_MIN: u8 = 75;
 pub(crate) const CPU_TEMP_MAX: u8 = 95;
 pub(crate) const FAN_TEMP_MIN: u8 = 20;
 pub(crate) const FAN_FULL_TEMP: u8 = 95;
-pub(crate) const FAN_MIN_DUTY: u8 = 20;
-pub(crate) const FAN_RAMP_START: u8 = 55;
+pub(crate) const FAN_MIN_DUTY: u8 = 0;
+pub(crate) const FAN_RAMP_START: u8 = 75;
 pub(crate) const GPU_CLOCK_MIN: u32 = 210;
 pub(crate) const CHARGE_MIN: u32 = 40;
 
@@ -55,7 +55,7 @@ pub(crate) fn gpu_clock_range(stock_max: u32) -> Option<Limit> {
 }
 
 pub(crate) fn fan_floor(temp: u8) -> u8 {
-    (FAN_MIN_DUTY + temp.saturating_sub(FAN_RAMP_START).min(40) * 2).min(100)
+    (FAN_MIN_DUTY + temp.saturating_sub(FAN_RAMP_START).min(20) * 2).min(100)
 }
 
 pub(crate) fn guarded_curve(mut curve: [u8; 16]) -> [u8; 16] {
@@ -64,11 +64,7 @@ pub(crate) fn guarded_curve(mut curve: [u8; 16]) -> [u8; 16] {
         if index > 0 {
             curve[index] = curve[index].max(curve[index - 1]);
         }
-        let floor = if index == 7 {
-            100
-        } else {
-            fan_floor(curve[index])
-        };
+        let floor = fan_floor(curve[index]);
         curve[index + 8] = curve[index + 8].clamp(floor, 100);
         if index > 0 {
             curve[index + 8] = curve[index + 8].max(curve[index + 7]);
@@ -112,9 +108,12 @@ mod tests {
     }
 
     #[test]
-    fn custom_fan_curve_meets_thermal_floor_and_reaches_full_speed() {
+    fn custom_fan_curve_meets_thermal_floor_and_allows_non_100_final_point() {
         let guarded = guarded_curve([30, 40, 50, 60, 70, 80, 90, 110, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(&guarded[8..], &[20, 20, 20, 30, 50, 70, 90, 100]);
+        assert_eq!(&guarded[8..], &[0, 0, 0, 0, 0, 10, 30, 40]);
         assert_eq!(guarded[7], 95);
+        // Stock Silent/Balanced/Turbo presets keep their natural peak duty instead of forcing 100%.
+        let balanced = guarded_curve([55, 62, 66, 70, 74, 78, 78, 78, 1, 9, 18, 27, 36, 60, 60, 60]);
+        assert_eq!(balanced[15], 60);
     }
 }

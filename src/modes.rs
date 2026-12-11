@@ -14,6 +14,8 @@ use std::time::Duration;
 
 const STATE: &str = "/var/lib/asus-power-omarchy/modes.json";
 const BASELINE: &str = "/var/lib/asus-power-omarchy/baseline.json";
+const FACTORY_CACHE: &str = "/var/lib/asus-power-omarchy/factory-curves.json";
+const GPU_CLOCK_LOCK: &str = "/var/lib/asus-power-omarchy/gpu-clock.lock";
 const BALANCED: u8 = 0;
 const TURBO: u8 = 1;
 const SILENT: u8 = 2;
@@ -368,7 +370,7 @@ impl Modes {
 }
 
 fn current_base() -> u8 {
-    match read::<String>(laptop::PLATFORM).as_deref() {
+    match laptop::platform_profile().as_deref() {
         Some("quiet" | "low-power") => SILENT,
         Some("performance") => TURBO,
         _ => BALANCED,
@@ -471,23 +473,123 @@ pub(crate) fn fix_curve(curve: Curve) -> Curve {
 }
 
 fn factory(base: u8, fan: &str) -> Curve {
-    // The fallback curves in ASUS Power's asus-power/fans.py.
+    // The fallback curves in ASUS Power's asus-power/fans.py (clamped to 95 °C grid ceiling).
     match (base, fan) {
         (TURBO, "gpu") => [
-            30, 63, 68, 72, 76, 80, 84, 98, 22, 31, 38, 45, 57, 71, 85, 95,
+            30, 63, 68, 72, 76, 80, 84, 95, 22, 31, 38, 45, 57, 71, 85, 95,
         ],
         (TURBO, _) => [
-            30, 63, 68, 72, 76, 80, 84, 98, 17, 26, 34, 41, 52, 67, 81, 90,
+            30, 63, 68, 72, 76, 80, 84, 95, 17, 26, 34, 41, 52, 67, 81, 90,
         ],
-        (SILENT, "gpu") => [30, 49, 59, 66, 71, 80, 90, 100, 0, 0, 4, 17, 27, 35, 40, 45],
-        (SILENT, _) => [30, 49, 59, 66, 71, 80, 90, 100, 0, 0, 3, 12, 20, 28, 34, 41],
+        (SILENT, "gpu") => [30, 49, 59, 66, 71, 80, 90, 95, 0, 0, 4, 17, 27, 35, 40, 45],
+        (SILENT, _) => [30, 49, 59, 66, 71, 80, 90, 95, 0, 0, 3, 12, 20, 28, 34, 41],
         (_, "gpu") => [
-            58, 61, 64, 68, 72, 77, 81, 98, 12, 22, 29, 31, 38, 45, 52, 74,
+            58, 61, 64, 68, 72, 77, 81, 95, 12, 22, 29, 31, 38, 45, 52, 74,
         ],
         (_, _) => [
-            58, 61, 64, 68, 72, 77, 81, 98, 8, 17, 22, 26, 34, 41, 48, 69,
+            58, 61, 64, 68, 72, 77, 81, 95, 8, 17, 22, 26, 34, 41, 48, 69,
         ],
     }
+}
+
+fn read_hwmon_curve(hwmon: &Path, index: usize) -> Option<Curve> {
+    let mut curve = [0; 16];
+    for p in 1..=8 {
+        curve[p - 1] = read(hwmon.join(format!("pwm{index}_auto_point{p}_temp")))?;
+        let pwm: u16 = read(hwmon.join(format!("pwm{index}_auto_point{p}_pwm")))?;
+        curve[p + 7] = ((pwm.min(255) * 100 + 127) / 255) as u8;
+    }
+    Some(curve)
+}
+
+fn is_purge_flat_curve(curve: &Curve) -> bool {
+    curve[8..16].iter().all(|&duty| duty == 100)
+}
+
+fn load_factory_cache() -> BTreeMap<String, BTreeMap<String, Curve>> {
+    let mut cache: BTreeMap<String, BTreeMap<String, Curve>> = fs::read(FACTORY_CACHE)
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    for map in cache.values_mut() {
+        map.retain(|_, curve| !is_purge_flat_curve(curve));
+    }
+    cache
+}
+
+fn cache_firmware_curves(base: u8) {
+    let Some(hwmon) = fan_hwmon() else {
+        return;
+    };
+    let mut cache = load_factory_cache();
+    let entry = cache.entry(base.to_string()).or_default();
+    let mut updated = false;
+    for (idx, fan) in FANS.iter().enumerate() {
+        let index = idx + 1;
+        let enable_path = hwmon.join(format!("pwm{index}_enable"));
+        if read::<u32>(&enable_path) == Some(2)
+            && let Some(curve) = read_hwmon_curve(&hwmon, index)
+            && !is_purge_flat_curve(&curve)
+            && entry.get(*fan) != Some(&curve)
+        {
+            entry.insert((*fan).to_owned(), curve);
+            updated = true;
+        }
+    }
+    if updated && let Ok(bytes) = serde_json::to_vec_pretty(&cache) {
+        let _ = integration::atomic(Path::new(FACTORY_CACHE), &bytes);
+    }
+}
+
+fn cached_or_factory(base: u8, fan: &str) -> Curve {
+    if current_base() == base
+        && let Some(hwmon) = fan_hwmon()
+        && let Some(idx) = FANS.iter().position(|&v| v == fan)
+        && read::<u32>(hwmon.join(format!("pwm{}_enable", idx + 1))) == Some(2)
+        && let Some(curve) = read_hwmon_curve(&hwmon, idx + 1)
+        && !is_purge_flat_curve(&curve)
+    {
+        return curve;
+    }
+    load_factory_cache()
+        .get(&base.to_string())
+        .and_then(|m| m.get(fan).copied())
+        .unwrap_or_else(|| factory(base, fan))
+}
+
+fn spread_duplicate_temps(mut curve: Curve) -> Curve {
+    // ASUS BIOS firmware curves often pad the final 2–3 points at the same plateau
+    // temperature (e.g. [55, 62, 66, 70, 74, 78, 78, 78]). Spread duplicate tail
+    // temperatures evenly up to 95 °C while preserving exact duties so all 8 points
+    // are distinct and draggable on the 20..95 °C grid.
+    let top = crate::safety::FAN_FULL_TEMP;
+    let last_temp = curve[7].min(top);
+    let mut run_start = 7;
+    while run_start > 0 && curve[run_start - 1] == last_temp {
+        run_start -= 1;
+    }
+    let tail_steps = 7 - run_start;
+    if tail_steps > 0 && top > last_temp {
+        let span = u16::from(top - last_temp);
+        for offset in 1..=tail_steps {
+            curve[run_start + offset] =
+                last_temp + ((span * offset as u16 + (tail_steps as u16) / 2) / tail_steps as u16) as u8;
+        }
+    }
+    // Ensure strictly ascending temperatures across all 8 points (min 1 °C apart).
+    for i in 1..8 {
+        if curve[i] <= curve[i - 1] {
+            curve[i] = curve[i - 1].saturating_add(1).min(top);
+        }
+    }
+    for i in (0..7).rev() {
+        if curve[i] >= curve[i + 1] {
+            curve[i] = curve[i + 1]
+                .saturating_sub(1)
+                .max(crate::safety::FAN_TEMP_MIN);
+        }
+    }
+    curve
 }
 
 fn mode_detail(db: &Modes, id: u8) -> Result<serde_json::Value> {
@@ -495,10 +597,17 @@ fn mode_detail(db: &Modes, id: u8) -> Result<serde_json::Value> {
     let fan_curves = FANS
         .into_iter()
         .map(|fan| {
-            (
-                fan,
-                fix_curve(mode.curve(fan).unwrap_or_else(|| factory(mode.base, fan))),
-            )
+            let curve = if let Some(custom) = mode.curve(fan) {
+                spread_duplicate_temps(fix_curve(custom))
+            } else {
+                let stock = spread_duplicate_temps(cached_or_factory(mode.base, fan));
+                if mode.fans_apply {
+                    fix_curve(stock)
+                } else {
+                    stock
+                }
+            };
+            (fan, curve)
         })
         .collect::<BTreeMap<_, _>>();
     let attrs = PPT
@@ -527,7 +636,7 @@ pub(crate) fn epp(mode: &Mode) -> &'static str {
         _ => match mode.base {
             SILENT => "power",
             TURBO => "performance",
-            _ => "balance_performance",
+            _ => "balance_power",
         },
     }
 }
@@ -545,7 +654,13 @@ pub(crate) fn policy(governor: &str, boost: bool, epp: &str) -> Result<()> {
         set_cpu_setting("scaling_governor", "scaling_available_governors", governor)?;
     }
     if Path::new(crate::BOOST).exists() {
-        write_value(Path::new(crate::BOOST), u32::from(boost))?;
+        let boost_val = u32::from(boost);
+        let changed = crate::read::<u32>(crate::BOOST) != Some(boost_val);
+        write_value(Path::new(crate::BOOST), boost_val)?;
+        if changed {
+            // Allow amd_pstate_epp to propagate boost limits across all CPU policies.
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     if governor != Some("performance") {
         let available = crate::cpu_options("energy_performance_available_preferences");
@@ -570,6 +685,15 @@ pub(crate) fn policy(governor: &str, boost: bool, epp: &str) -> Result<()> {
     Ok(())
 }
 
+fn asus_hwmon() -> Option<PathBuf> {
+    fs::read_dir("/sys/class/hwmon")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| read::<String>(path.join("name")).as_deref() == Some("asus"))
+}
+
 fn fan_hwmon() -> Option<PathBuf> {
     fs::read_dir("/sys/class/hwmon")
         .into_iter()
@@ -592,6 +716,24 @@ fn current_factory(fan: &str) -> Option<Curve> {
     Some(curve)
 }
 
+fn write_fan_points(hwmon: &Path, index: usize, curve: Curve) -> Result<()> {
+    let curve = fix_curve(curve);
+    // Keep firmware in control until the complete, validated curve is present.
+    write_value(&hwmon.join(format!("pwm{index}_enable")), 2)?;
+    for point in 0..8 {
+        write_value(
+            &hwmon.join(format!("pwm{index}_auto_point{}_temp", point + 1)),
+            u32::from(curve[point]),
+        )?;
+        let pwm = (u32::from(curve[point + 8]) * 255).div_ceil(100);
+        write_value(
+            &hwmon.join(format!("pwm{index}_auto_point{}_pwm", point + 1)),
+            pwm,
+        )?;
+    }
+    Ok(())
+}
+
 fn write_fan(fan: &str, curve: Option<Curve>) -> Result<()> {
     let index = FANS
         .iter()
@@ -608,21 +750,42 @@ fn write_fan(fan: &str, curve: Option<Curve>) -> Result<()> {
     let Some(curve) = curve else {
         return write_value(&enable, 2);
     };
-    let curve = fix_curve(curve);
-    // Keep firmware in control until the complete, validated curve is present.
-    write_value(&enable, 2)?;
-    for point in 0..8 {
-        write_value(
-            &hwmon.join(format!("pwm{index}_auto_point{}_temp", point + 1)),
-            u32::from(curve[point]),
-        )?;
-        let pwm = (u32::from(curve[point + 8]) * 255).div_ceil(100);
-        write_value(
-            &hwmon.join(format!("pwm{index}_auto_point{}_pwm", point + 1)),
-            pwm,
-        )?;
-    }
+    write_fan_points(&hwmon, index, curve)?;
     write_value(&enable, 1)
+}
+
+fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
+    let Some(hwmon) = fan_hwmon() else {
+        return Ok(());
+    };
+    // Write all fan curves first while firmware control (2) is active, then enable
+    // custom curves (1) together so resetting pwm2_enable=2 cannot clear pwm1_enable=1.
+    for (idx, curve) in curves.iter().enumerate() {
+        let index = idx + 1;
+        let enable = hwmon.join(format!("pwm{index}_enable"));
+        if !enable.exists() {
+            continue;
+        }
+        if let Some(curve) = curve {
+            write_fan_points(&hwmon, index, *curve)?;
+        }
+    }
+    for (idx, curve) in curves.iter().enumerate() {
+        let index = idx + 1;
+        let enable = hwmon.join(format!("pwm{index}_enable"));
+        if !enable.exists() {
+            continue;
+        }
+        if curve.is_some() {
+            write_value(&enable, 1)?;
+        } else if read::<u32>(&enable) != Some(2) {
+            // Reload factory curve points (3) before returning to firmware auto (2),
+            // and avoid poking EC redundantly when already in firmware auto (2).
+            let _ = fs::write(&enable, b"3\n");
+            write_value(&enable, 2)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
@@ -635,15 +798,15 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         if crate::command("/usr/bin/powerprofilesctl", &["set", power_profile]).is_err()
             || current_base() != mode.base
         {
-            let path = Path::new(laptop::PLATFORM);
-            fs::write(path, format!("{}\n", profile(mode.base)))
-                .map_err(|error| error.to_string())?;
+            laptop::set_platform_profile(profile(mode.base))?;
         }
         if current_base() != mode.base {
             return Err("Firmware did not retain the selected platform profile.".into());
         }
-        std::thread::sleep(Duration::from_millis(100));
+        // Let asusd's async platform_profile watcher finish before applying custom curves/EPP.
+        std::thread::sleep(Duration::from_millis(300));
     }
+    cache_firmware_curves(current_base());
     let requires_fans = read::<String>("/sys/class/dmi/id/board_name").is_some_and(|board| {
         [
             "GA402X", "GU604", "G513", "G713R", "G713P", "GU605", "GA605", "G634J", "G834J",
@@ -654,16 +817,16 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         .any(|part| board.contains(part))
     });
     let thermal_enabled = mode.cpu_temp.is_some_and(|temp| temp < DEFAULT_TEMP);
-    for fan in FANS {
-        let curve = if mode.fans_apply || requires_fans && (mode.power_apply || thermal_enabled) {
-            Some(fix_curve(fix_curve(
+    let fan_curves: [Option<Curve>; 3] = FANS.map(|fan| {
+        if mode.fans_apply || requires_fans && (mode.power_apply || thermal_enabled) {
+            Some(fix_curve(
                 mode.curve(fan).unwrap_or_else(|| factory(mode.base, fan)),
-            )))
+            ))
         } else {
             None
-        };
-        write_fan(fan, curve)?;
-    }
+        }
+    });
+    write_fans(fan_curves)?;
     let power = mode.power().collect::<Vec<_>>();
     if !power.is_empty() {
         std::thread::sleep(Duration::from_millis(500));
@@ -681,15 +844,30 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     }
     if let Some(abm) = mode.display_abm {
         let _ = crate::laptop::set_adaptive_backlight(u32::from(abm));
+    } else if mode == &Mode::new(mode.base, &mode.name)
+        && crate::laptop::adaptive_backlight().is_some_and(|v| v > 0)
+    {
+        let _ = crate::laptop::set_adaptive_backlight(0);
     }
     if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
         if let Some(mhz) = mode.gpu_clock_max {
-            let _ = crate::command(
+            if crate::command(
                 crate::NVIDIA,
-                &["-i", "0", "--lock-gpu-clocks", &format!("{},{mhz}", crate::safety::GPU_CLOCK_MIN)],
-            );
-        } else {
-            let _ = crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]);
+                &[
+                    "-i",
+                    "0",
+                    "--lock-gpu-clocks",
+                    &format!("{},{mhz}", crate::safety::GPU_CLOCK_MIN),
+                ],
+            )
+            .is_ok()
+            {
+                let _ = fs::write(GPU_CLOCK_LOCK, format!("{mhz}\n"));
+            }
+        } else if Path::new(GPU_CLOCK_LOCK).exists()
+            && crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]).is_ok()
+        {
+            let _ = fs::remove_file(GPU_CLOCK_LOCK);
         }
     }
     policy(
@@ -783,7 +961,7 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
         .filter(|s| !s.is_empty());
     let policy0 = crate::policies().into_iter().next();
     let baseline = Baseline {
-        platform_profile: read::<String>(laptop::PLATFORM),
+        platform_profile: laptop::platform_profile(),
         power_profile,
         cpu_governor: policy0
             .as_ref()
@@ -794,7 +972,7 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
         cpu_boost: read::<u32>(crate::BOOST),
         cpu_max_freq_mhz: crate::frequency_limits(&crate::policies()).map(|l| l.current / 1000),
         pcie_aspm: current_aspm(),
-        overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_od/current_value")),
+        overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_overdrive/current_value")),
         adaptive_backlight: laptop::adaptive_backlight(),
         charge_limit: laptop::charge_limit(),
         user_home: detect_user_home(),
@@ -844,11 +1022,9 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
 
     // 1. Restore the exact platform / power profile active before installation (fallback: balanced)
     let pp = baseline.power_profile.as_deref().unwrap_or("balanced");
-    if crate::command("/usr/bin/powerprofilesctl", &["set", pp]).is_err()
-        && Path::new(laptop::PLATFORM).exists()
-    {
+    if crate::command("/usr/bin/powerprofilesctl", &["set", pp]).is_err() {
         let plat = baseline.platform_profile.as_deref().unwrap_or("balanced");
-        let _ = fs::write(laptop::PLATFORM, format!("{plat}\n"));
+        let _ = laptop::set_platform_profile(plat);
     }
 
     // 2. Hand all fans back to ASUS firmware automatic control (pwm_enable = 2)
@@ -891,8 +1067,11 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
     }
 
     // 6. Reset NVIDIA GPU clock lock if active and restore nvidia-powerd if paused on battery
-    if crate::gpu_modes::status()["runtime"].as_str() == Some("active") {
-        let _ = crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]);
+    if Path::new(GPU_CLOCK_LOCK).exists()
+        && crate::gpu_modes::status()["runtime"].as_str() == Some("active")
+        && crate::command(crate::NVIDIA, &["-i", "0", "--reset-gpu-clocks"]).is_ok()
+    {
+        let _ = fs::remove_file(GPU_CLOCK_LOCK);
     }
     crate::gpu_modes::restore_paused_powerd();
 
@@ -921,34 +1100,70 @@ fn fan_purge(value: &str) -> Result<()> {
     let secs: u64 = value
         .parse()
         .ok()
-        .filter(|s| matches!(s, 10 | 20 | 30))
-        .ok_or("Purge duration must be 10, 20, or 30 seconds.")?;
+        .filter(|s| matches!(s, 20 | 30 | 60))
+        .ok_or("Purge duration must be 20, 30, or 60 seconds.")?;
     let _guard = lock()?;
-    let hwmon = fan_hwmon().ok_or("Fan curve control is unavailable.")?;
+    let hwmon = fan_hwmon();
+    let direct_hwmon = asus_hwmon();
+    if hwmon.is_none() && direct_hwmon.is_none() {
+        return Err("Fan curve control is unavailable.".into());
+    }
     let max_curve: Curve = [
-        30, 40, 50, 60, 70, 80, 90, 95, 100, 100, 100, 100, 100, 100, 100, 100,
+        20, 30, 40, 50, 60, 70, 80, 95, 100, 100, 100, 100, 100, 100, 100, 100,
     ];
-    let mut active_fans = Vec::new();
-    for fan in FANS {
-        let index = FANS.iter().position(|&v| v == fan).unwrap() + 1;
-        if hwmon.join(format!("pwm{index}_enable")).exists() {
-            write_fan(fan, Some(max_curve))?;
-            active_fans.push(fan);
+    let mut active_fans = [false; 3];
+    let mut curves: [Option<Curve>; 3] = [None, None, None];
+    if let Some(ref hwmon) = hwmon {
+        for (idx, _) in FANS.iter().enumerate() {
+            if hwmon.join(format!("pwm{}_enable", idx + 1)).exists() {
+                curves[idx] = Some(max_curve);
+                active_fans[idx] = true;
+            }
+        }
+        if active_fans.iter().any(|&v| v) {
+            write_fans(curves)?;
         }
     }
-    if active_fans.is_empty() {
+    // Also engage direct EC full-speed mode (pwm*_enable = 0 on `asus` hwmon) when available
+    // so both CPU and GPU fans spin up immediately without thermal curve ramp delay.
+    let mut direct_used = [false; 3];
+    if let Some(ref direct) = direct_hwmon {
+        for (idx, _) in FANS.iter().enumerate() {
+            let enable = direct.join(format!("pwm{}_enable", idx + 1));
+            if enable.exists() && fs::write(&enable, b"0\n").is_ok() {
+                direct_used[idx] = true;
+            }
+        }
+    }
+    if !active_fans.iter().any(|&v| v) && !direct_used.iter().any(|&v| v) {
         return Err("No controllable fans found.".into());
     }
     std::thread::sleep(Duration::from_secs(secs));
+    if let Some(ref direct) = direct_hwmon {
+        for (idx, used) in direct_used.iter().enumerate() {
+            if *used {
+                let _ = fs::write(direct.join(format!("pwm{}_enable", idx + 1)), b"2\n");
+            }
+        }
+    }
+    // Reload the real firmware curve into hwmon (pwm*_enable=3 -> 2) so max_curve
+    // from purge is never left behind or cached as a stock factory curve.
+    if let Some(ref hwmon) = hwmon {
+        for (idx, used) in active_fans.iter().enumerate() {
+            if *used {
+                let enable = hwmon.join(format!("pwm{}_enable", idx + 1));
+                let _ = fs::write(&enable, b"3\n");
+                let _ = fs::write(&enable, b"2\n");
+            }
+        }
+    }
     let restored = load()
         .ok()
         .flatten()
         .and_then(|db| db.get(db.mode).ok().cloned())
         .is_some_and(|mode| apply(&mode, false).is_ok());
     if !restored {
-        for fan in active_fans {
-            let _ = write_fan(fan, None);
-        }
+        let _ = write_fans([None, None, None]);
     }
     Ok(())
 }
@@ -985,6 +1200,22 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
         ["restore-defaults"] => restore_defaults(false),
         ["restore-defaults", "--remove-deps"] => restore_defaults(true),
         ["fan-purge", value] => fan_purge(value),
+        ["mode-factory", value, "base", base_val @ ("0" | "1" | "2")] => {
+            id(value).and_then(|mode_id| {
+                require_custom(mode_id)?;
+                let base_id = id(base_val)?;
+                let curves = FANS
+                    .into_iter()
+                    .map(|fan| {
+                        (
+                            fan,
+                            fix_curve(spread_duplicate_temps(cached_or_factory(base_id, fan))),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                json(curves)
+            })
+        }
         ["mode-factory", value] | ["mode-factory", value, "firmware"] => id(value).and_then(|id| {
             let _guard = if args.len() == 3 {
                 require_custom(id)?;
@@ -1000,11 +1231,11 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
                 .map(|fan| {
                     (
                         fan,
-                        fix_curve(if firmware {
+                        fix_curve(spread_duplicate_temps(if firmware {
                             current_factory(fan).unwrap_or_else(|| factory(mode.base, fan))
                         } else {
                             factory(mode.base, fan)
-                        }),
+                        })),
                     )
                 })
                 .collect::<BTreeMap<_, _>>();
@@ -1260,7 +1491,7 @@ fn watch_loop() -> Result<()> {
                 let _ = fs::remove_file("/var/lib/asus-power-omarchy/thermal-status.json");
             }
         }
-        std::thread::sleep(Duration::from_secs(if controller.is_some() { 2 } else { 3 }));
+        crate::daemon::sleep_interruptible(Duration::from_secs(if controller.is_some() { 2 } else { 3 }));
     }
     if let Some(controller) = controller {
         controller.restore(true);
@@ -1274,7 +1505,7 @@ pub(crate) fn watch() {
         if let Err(error) = watch_loop() {
             eprintln!("ASUS Power modes: {error}");
         }
-        std::thread::sleep(Duration::from_secs(5));
+        crate::daemon::sleep_interruptible(Duration::from_secs(5));
     }
 }
 #[cfg(test)]
@@ -1371,11 +1602,21 @@ mod tests {
     }
 
     #[test]
-    fn curves_are_monotonic_and_keep_the_final_point_safe_to_100_c() {
+    fn curves_are_monotonic_and_respect_thermal_floor_without_forcing_100() {
         let curve = fix_curve([30, 20, 45, 50, 68, 72, 80, 82, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(curve[1], 30);
-        assert_eq!(curve[14], 70);
-        assert_eq!(curve[15], 100);
+        assert_eq!(curve[14], 10);
+        assert_eq!(curve[15], 14);
         assert!(curve[8..].windows(2).all(|p| p[0] <= p[1]));
+    }
+
+    #[test]
+    fn duplicate_bios_tail_temps_spread_cleanly_to_95_c() {
+        let balanced = spread_duplicate_temps([55, 62, 66, 70, 74, 78, 78, 78, 1, 9, 18, 27, 36, 60, 60, 60]);
+        assert_eq!(&balanced[0..8], &[55, 62, 66, 70, 74, 78, 87, 95]);
+        assert_eq!(&balanced[8..16], &[1, 9, 18, 27, 36, 60, 60, 60]);
+        let silent = spread_duplicate_temps([55, 62, 66, 70, 74, 78, 82, 82, 1, 5, 9, 14, 18, 23, 31, 31]);
+        assert_eq!(&silent[0..8], &[55, 62, 66, 70, 74, 78, 82, 95]);
+        assert_eq!(&silent[8..16], &[1, 5, 9, 14, 18, 23, 31, 31]);
     }
 }
