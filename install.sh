@@ -87,11 +87,14 @@ case "${1:-user}" in
       /usr/local/bin/asus-power-omarchy \
       /usr/share/polkit-1/actions/io.github.basko23.asus-power.policy \
       /etc/polkit-1/rules.d/50-asus-power-omarchy.rules
-    sudo rm -rf /var/lib/asus-power-omarchy
+    sudo rm -rf /var/lib/asus-power-omarchy /etc/asus-power-omarchy
     sudo systemctl daemon-reload
     rm -rf "$plugin" "$local_bin" "$HOME/.config/uwsm/env.d/80-asus-power-igpu" \
+      "${XDG_STATE_HOME:-$HOME/.local/state}/asus-power-omarchy" \
+      "${XDG_DATA_HOME:-$HOME/.local/share}/asus-power-omarchy" \
       "${XDG_RUNTIME_DIR:-/tmp}/asus-power-aura-caps.json" \
-      "$HOME/.local/share/asus-power-omarchy"
+      "${XDG_RUNTIME_DIR:-/tmp}/asus-power-cpu.stat" \
+      "${XDG_RUNTIME_DIR:-/tmp}/asus-power-gpu-idle.ts"
     if command -v omarchy-restart-shell >/dev/null 2>&1; then
       omarchy-restart-shell >/dev/null 2>&1 || true
     fi

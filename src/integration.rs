@@ -181,7 +181,43 @@ pub(crate) fn set_enabled(enabled: bool) -> Result<()> {
             &serde_json::to_vec_pretty(&saved).map_err(|error| error.to_string())?,
         )?;
     } else if !enabled && state.exists() {
-        fs::remove_file(state).map_err(|error| error.to_string())?;
+        fs::remove_file(&state).map_err(|error| error.to_string())?;
+        if let Some(parent) = state.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn cleanup_user() -> Result<()> {
+    let _ = set_enabled(false);
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or("HOME is unset.")?;
+    let state_base = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/state"));
+    let data_base = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"));
+    let runtime_base = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+
+    for file in [
+        home.join(".local/bin/asus-power-omarchy"),
+        home.join(".config/uwsm/env.d/80-asus-power-igpu"),
+        runtime_base.join("asus-power-aura-caps.json"),
+        runtime_base.join("asus-power-cpu.stat"),
+        runtime_base.join("asus-power-gpu-idle.ts"),
+    ] {
+        let _ = fs::remove_file(file);
+    }
+    for dir in [
+        state_base.join("asus-power-omarchy"),
+        data_base.join("asus-power-omarchy"),
+    ] {
+        let _ = fs::remove_dir_all(dir);
     }
     Ok(())
 }

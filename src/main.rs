@@ -16,7 +16,7 @@ use serde::Serialize;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::str;
 
 const CPUFREQ: &str = "/sys/devices/system/cpu/cpufreq";
@@ -824,6 +824,7 @@ pub(crate) fn full_system_uninstall(stop_service: bool) -> Result<()> {
         let _ = fs::remove_file(path);
     }
     let _ = fs::remove_dir_all("/var/lib/asus-power-omarchy");
+    let _ = fs::remove_dir_all("/etc/asus-power-omarchy");
     let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
     Ok(())
 }
@@ -870,12 +871,29 @@ fn update_plugin() -> Result<()> {
     if Path::new("/usr/bin/xdg-open").is_file() {
         Command::new("/usr/bin/xdg-open")
             .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
         Ok(())
     } else {
         Err(format!("Open {url} to view update instructions."))
     }
+}
+
+fn cardwire_install_command(helper: &str, has_root_helper: bool, already_installed: bool) -> String {
+    let activate = if has_root_helper {
+        " && { sudo /usr/local/bin/asus-power-omarchy gpu-engine cardwire || sudo systemctl enable --now cardwired.service; }"
+    } else {
+        " && { sudo systemctl disable --now supergfxd.service 2>/dev/null || true; sudo systemctl enable --now cardwired.service; }"
+    };
+    let record = if has_root_helper && !already_installed {
+        " && { sudo /usr/local/bin/asus-power-omarchy record-dep cardwire || true; }"
+    } else {
+        ""
+    };
+    format!("{helper} -S --needed cardwire{activate}{record}")
 }
 
 fn json<T: Serialize>(value: T) -> Result<()> {
@@ -897,6 +915,7 @@ fn run(args: &[&str]) -> Result<()> {
         ["update-plugin"] => update_plugin(),
         ["integrate", "enable"] => integration::set_enabled(true),
         ["integrate", "disable"] => integration::set_enabled(false),
+        ["cleanup-user"] => integration::cleanup_user(),
         ["gpu"] => json(gpu()?),
         ["frequency", value] => set_frequency(number(value)?),
         ["boost", value @ ("0" | "1")] => write_value(Path::new(BOOST), number(value)?),
@@ -919,6 +938,11 @@ fn run(args: &[&str]) -> Result<()> {
             command("/usr/bin/pacman", &["-S", "--needed", "--noconfirm", pkg])?;
             if *pkg == "asusctl" {
                 let _ = command("/usr/bin/systemctl", &["enable", "--now", "asusd.service"]);
+            } else if *pkg == "supergfxctl"
+                && command("/usr/bin/systemctl", &["is-active", "--quiet", "cardwired.service"])
+                    .is_err()
+            {
+                let _ = command("/usr/bin/systemctl", &["enable", "--now", "supergfxd.service"]);
             }
             if !already_installed {
                 let _ = modes::record_installed_dep(pkg);
@@ -932,13 +956,24 @@ fn run(args: &[&str]) -> Result<()> {
                 .ok_or("Install yay or paru first to install Cardwire from the AUR.")?;
             let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
             if Path::new(launcher).is_file() {
-                let record = if !Path::new("/usr/bin/cardwire").is_file() {
-                    " && sudo /usr/local/bin/asus-power-omarchy record-dep cardwire"
-                } else {
-                    ""
+                let has_root_helper = Path::new("/usr/local/bin/asus-power-omarchy").is_file();
+                let already_installed = Path::new("/usr/bin/cardwire").is_file();
+                let cmd = cardwire_install_command(helper, has_root_helper, already_installed);
+                let path_env = match env::var("PATH") {
+                    Ok(existing) if existing.split(':').any(|p| p == "/usr/share/omarchy/bin") => {
+                        existing
+                    }
+                    Ok(existing) if !existing.is_empty() => {
+                        format!("/usr/share/omarchy/bin:{existing}")
+                    }
+                    _ => "/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin".to_owned(),
                 };
                 Command::new(launcher)
-                    .arg(format!("{helper} -S --needed cardwire && sudo systemctl enable --now cardwired.service{record}"))
+                    .env("PATH", path_env)
+                    .arg(cmd)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
                     .spawn()
                     .map_err(|e| e.to_string())?;
                 Ok(())
@@ -1024,5 +1059,23 @@ mod tests {
         // while exceeding the requested ceiling (2.5 GHz) still fails.
         assert!(frequency_readback_ok(4_465_000, 3_301_000, min, max, Some(false)));
         assert!(!frequency_readback_ok(2_500_000, 3_301_000, min, max, Some(false)));
+    }
+
+    #[test]
+    fn cardwire_install_command_guards_missing_root_helper_and_preserves_exit_code() {
+        let with_helper = cardwire_install_command("/usr/bin/yay", true, false);
+        assert!(with_helper.starts_with("/usr/bin/yay -S --needed cardwire && "));
+        assert!(with_helper.contains("gpu-engine cardwire"));
+        assert!(with_helper.contains("record-dep cardwire"));
+        assert!(!with_helper.contains('"'));
+
+        let without_helper = cardwire_install_command("/usr/bin/paru", false, false);
+        assert!(without_helper.starts_with("/usr/bin/paru -S --needed cardwire && "));
+        assert!(!without_helper.contains("/usr/local/bin/asus-power-omarchy"));
+        assert!(without_helper.contains("cardwired.service"));
+        assert!(!without_helper.contains('"'));
+
+        let already = cardwire_install_command("/usr/bin/yay", true, true);
+        assert!(!already.contains("record-dep"));
     }
 }

@@ -992,6 +992,26 @@ pub(crate) fn baseline_user_home() -> Option<String> {
         .and_then(|b| b.user_home)
 }
 
+fn user_uid_for_home(target_home: &str) -> Option<u32> {
+    if !target_home.starts_with("/home/") {
+        return None;
+    }
+    let passwd = fs::read_to_string("/etc/passwd").ok()?;
+    for line in passwd.lines() {
+        let mut cols = line.split(':');
+        let _user = cols.next()?;
+        let _pw = cols.next()?;
+        let uid: u32 = cols.next()?.parse().ok()?;
+        let _gid = cols.next()?;
+        let _gecos = cols.next()?;
+        let home = cols.next()?;
+        if home == target_home && uid >= 1000 {
+            return Some(uid);
+        }
+    }
+    None
+}
+
 pub(crate) fn record_installed_dep(pkg: &str) -> Result<()> {
     if !matches!(pkg, "asusctl" | "supergfxctl" | "cardwire") {
         return Err("Unknown package.".into());
@@ -1365,6 +1385,20 @@ fn watch_loop() -> Result<()> {
                         eprintln!("ASUS Power plugin removed externally; restoring baseline and cleaning up.");
                         if let Some(previous) = controller.take() {
                             previous.restore(true);
+                        }
+                        if let Some(uid) = user_uid_for_home(&home) {
+                            let _ = std::process::Command::new("/usr/bin/runuser")
+                                .args([
+                                    "-u",
+                                    &format!("#{uid}"),
+                                    "--",
+                                    "/usr/bin/env",
+                                    &format!("HOME={home}"),
+                                    &format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
+                                    "/usr/local/bin/asus-power-omarchy",
+                                    "cleanup-user",
+                                ])
+                                .status();
                         }
                         let _ = crate::full_system_uninstall(false);
                         std::process::exit(0);
