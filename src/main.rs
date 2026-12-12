@@ -374,7 +374,7 @@ fn total_power_w(gpu_live: Option<&Gpu>) -> Option<f64> {
     }
 }
 
-fn cpu_temperature() -> Option<f64> {
+pub(crate) fn cpu_temperature() -> Option<f64> {
     fs::read_dir("/sys/class/hwmon")
         .ok()?
         .flatten()
@@ -388,6 +388,74 @@ fn cpu_temperature() -> Option<f64> {
                 _ => None,
             }
         })
+}
+
+pub(crate) fn cpu_critical_temperature() -> Option<u8> {
+    fs::read_dir("/sys/class/hwmon")
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let path = entry.path();
+            let name = read::<String>(path.join("name"))?;
+            match name.as_str() {
+                "k10temp" | "zenpower" | "coretemp" => {
+                    let milli = read::<i32>(path.join("temp1_crit"))?;
+                    let c = (milli / 1000).clamp(0, 150) as u8;
+                    (c > 0).then_some(c)
+                }
+                _ => None,
+            }
+        })
+}
+
+fn armoury_gpu_temp_max() -> Option<u8> {
+    read::<u32>(Path::new(ARMOURY).join("nv_temp_target/max_value"))
+        .and_then(|v| u8::try_from(v).ok())
+}
+
+fn parse_nvidia_crit_temp(output: &str) -> Option<u8> {
+    let mut max_op = None;
+    let mut slowdown = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let value = if let Some(rest) = trimmed.strip_prefix("GPU Max Operating Temp") {
+            rest
+        } else if let Some(rest) = trimmed.strip_prefix("GPU Slowdown Temp") {
+            rest
+        } else {
+            continue;
+        };
+        let parsed = value
+            .split(':')
+            .nth(1)
+            .and_then(|v| v.split_whitespace().next())
+            .and_then(|n| n.parse::<u8>().ok());
+        if trimmed.starts_with("GPU Max Operating Temp") {
+            max_op = parsed;
+        } else {
+            slowdown = parsed;
+        }
+    }
+    max_op.or(slowdown)
+}
+
+pub(crate) fn active_gpu_critical_temperature() -> Option<u8> {
+    if !gpu_modes::dgpu_active() || !has_active_nvidia_client() {
+        return None;
+    }
+    let output = command(NVIDIA, &["-q", "-d", "TEMPERATURE"]).ok()?;
+    parse_nvidia_crit_temp(&output)
+}
+
+pub(crate) fn hardware_thermal_thresholds(cached_gpu_crit: Option<u8>) -> safety::ThermalThresholds {
+    let cpu_crit = cpu_critical_temperature();
+    let gpu_armoury = armoury_gpu_temp_max();
+    let gpu_nv = if gpu_armoury.is_some() {
+        None
+    } else {
+        cached_gpu_crit.or_else(active_gpu_critical_temperature)
+    };
+    safety::resolve_thermal_thresholds(cpu_crit, gpu_armoury, gpu_nv)
 }
 
 fn ryzenadj_path() -> Option<&'static str> {
@@ -564,6 +632,20 @@ fn now_epoch_secs() -> u64 {
 
 fn in_gpu_d3_cooldown(now: u64, until: Option<u64>, has_client: bool) -> bool {
     !has_client && until.is_some_and(|t| now < t)
+}
+
+/// Reads NVIDIA GPU temperature only when the dGPU is actively awake with an
+/// open client so background thermal monitoring never blocks D3cold sleep.
+pub(crate) fn active_gpu_temperature() -> Option<f64> {
+    if !gpu_modes::dgpu_active() || !has_active_nvidia_client() {
+        return None;
+    }
+    let output = command(
+        NVIDIA,
+        &["--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+    )
+    .ok()?;
+    output.lines().next()?.trim().parse::<f64>().ok()
 }
 
 fn status() -> Status {
@@ -1077,5 +1159,22 @@ mod tests {
 
         let already = cardwire_install_command("/usr/bin/yay", true, true);
         assert!(!already.contains("record-dep"));
+    }
+
+    #[test]
+    fn parses_nvidia_max_operating_and_slowdown_temps() {
+        let sample = "
+Temperature
+    GPU Current Temp                      : 58 C
+    GPU Slowdown Temp                     : 91 C
+    GPU Max Operating Temp                : 87 C
+";
+        assert_eq!(parse_nvidia_crit_temp(sample), Some(87));
+
+        let slowdown_only = "
+    GPU Slowdown Temp                     : 93 C
+";
+        assert_eq!(parse_nvidia_crit_temp(slowdown_only), Some(93));
+        assert_eq!(parse_nvidia_crit_temp("GPU Current Temp : 45 C"), None);
     }
 }

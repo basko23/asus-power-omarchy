@@ -128,6 +128,10 @@ fn runtime() -> Option<String> {
     })
 }
 
+pub(crate) fn dgpu_active() -> bool {
+    runtime().as_deref() == Some("active")
+}
+
 fn configured_mode(engine: Engine) -> Mode {
     if firmware("gpu_mux_mode") == Some(0) {
         return Mode::Ultimate;

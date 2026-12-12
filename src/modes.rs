@@ -615,11 +615,16 @@ fn mode_detail(db: &Modes, id: u8) -> Result<serde_json::Value> {
         .chain(NV)
         .filter_map(|attr| armoury_limit(attr).map(|limit| (attr, limit)))
         .collect::<BTreeMap<_, _>>();
+    let thresholds = crate::hardware_thermal_thresholds(None);
     Ok(
         serde_json::json!({"id":id, "mode":mode, "curves":fan_curves,"attrs":attrs,
         "safety": {"cpu_temp_min":crate::safety::CPU_TEMP_MIN, "cpu_temp_max":crate::safety::CPU_TEMP_MAX,
             "fan_temp_min":crate::safety::FAN_TEMP_MIN, "fan_full_temp":crate::safety::FAN_FULL_TEMP,
-            "fan_min_duty":crate::safety::FAN_MIN_DUTY, "fan_ramp_start":crate::safety::FAN_RAMP_START}}),
+            "fan_min_duty":crate::safety::FAN_MIN_DUTY, "fan_ramp_start":crate::safety::FAN_RAMP_START,
+            "cpu_crit_temp":thresholds.cpu_crit, "cpu_trigger_temp":thresholds.cpu_trigger,
+            "cpu_release_temp":thresholds.cpu_release, "cpu_temp_source":thresholds.cpu_source,
+            "gpu_crit_temp":thresholds.gpu_crit, "gpu_trigger_temp":thresholds.gpu_trigger,
+            "gpu_release_temp":thresholds.gpu_release, "gpu_temp_source":thresholds.gpu_source}}),
     )
 }
 
@@ -716,8 +721,16 @@ fn current_factory(fan: &str) -> Option<Curve> {
     Some(curve)
 }
 
-fn write_fan_points(hwmon: &Path, index: usize, curve: Curve) -> Result<()> {
-    let curve = fix_curve(curve);
+fn effective_curve(curve: Curve, daemon_supervised: bool) -> Curve {
+    if daemon_supervised {
+        fix_curve(curve)
+    } else {
+        crate::safety::guarded_curve_standalone(curve)
+    }
+}
+
+fn write_fan_points(hwmon: &Path, index: usize, curve: Curve, daemon_supervised: bool) -> Result<()> {
+    let curve = effective_curve(curve, daemon_supervised);
     // Keep firmware in control until the complete, validated curve is present.
     write_value(&hwmon.join(format!("pwm{index}_enable")), 2)?;
     for point in 0..8 {
@@ -750,7 +763,7 @@ fn write_fan(fan: &str, curve: Option<Curve>) -> Result<()> {
     let Some(curve) = curve else {
         return write_value(&enable, 2);
     };
-    write_fan_points(&hwmon, index, curve)?;
+    write_fan_points(&hwmon, index, curve, crate::daemon::active())?;
     write_value(&enable, 1)
 }
 
@@ -758,6 +771,7 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
     let Some(hwmon) = fan_hwmon() else {
         return Ok(());
     };
+    let supervised = crate::daemon::active();
     // Write all fan curves first while firmware control (2) is active, then enable
     // custom curves (1) together so resetting pwm2_enable=2 cannot clear pwm1_enable=1.
     for (idx, curve) in curves.iter().enumerate() {
@@ -767,7 +781,7 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
             continue;
         }
         if let Some(curve) = curve {
-            write_fan_points(&hwmon, index, *curve)?;
+            write_fan_points(&hwmon, index, *curve, supervised)?;
         }
     }
     for (idx, curve) in curves.iter().enumerate() {
@@ -788,7 +802,150 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
     Ok(())
 }
 
+fn requires_fans_board() -> bool {
+    read::<String>("/sys/class/dmi/id/board_name").is_some_and(|board| {
+        [
+            "GA402X", "GU604", "G513", "G713R", "G713P", "GU605", "GA605", "G634J", "G834J",
+            "G614J", "G814J", "FX507V", "FX507Z", "FX608", "FA608P", "G614F", "G614R", "G733",
+            "H7606",
+        ]
+        .iter()
+        .any(|part| board.contains(part))
+    })
+}
+
+fn uses_custom_fans(mode: &Mode) -> bool {
+    let thermal_enabled = mode.cpu_temp.is_some_and(|temp| temp < DEFAULT_TEMP);
+    mode.fans_apply || (requires_fans_board() && (mode.power_apply || thermal_enabled))
+}
+
+fn mode_fan_curves(mode: &Mode) -> [Option<Curve>; 3] {
+    let active = uses_custom_fans(mode);
+    FANS.map(|fan| {
+        if active {
+            Some(fix_curve(
+                mode.curve(fan).unwrap_or_else(|| factory(mode.base, fan)),
+            ))
+        } else {
+            None
+        }
+    })
+}
+
+/// Only low-ceiling custom curves (< 100% at the hottest point) need active
+/// daemon supervision; curves that already reach 100% or BIOS-controlled modes
+/// require no background intervention.
+fn needs_fan_safeguard(mode: &Mode) -> bool {
+    if !uses_custom_fans(mode) {
+        return false;
+    }
+    mode_fan_curves(mode)
+        .into_iter()
+        .flatten()
+        .any(|curve| curve[15] < 100)
+}
+
+fn apply_full_cooling_override() {
+    const MAX_CURVE: Curve = [
+        20, 30, 40, 50, 60, 70, 80, 95, 100, 100, 100, 100, 100, 100, 100, 100,
+    ];
+    if let Some(hwmon) = fan_hwmon() {
+        let curves = FANS.map(|fan| {
+            let idx = FANS.iter().position(|&f| f == fan)? + 1;
+            hwmon
+                .join(format!("pwm{idx}_enable"))
+                .exists()
+                .then_some(MAX_CURVE)
+        });
+        let _ = write_fans(curves);
+    }
+    if let Some(direct) = asus_hwmon() {
+        for idx in 1..=3 {
+            let enable = direct.join(format!("pwm{idx}_enable"));
+            if enable.exists() {
+                let _ = write_value(&enable, 0);
+            }
+        }
+    }
+}
+
+fn clear_direct_fan_override() {
+    if let Some(direct) = asus_hwmon() {
+        for idx in 1..=3 {
+            let enable = direct.join(format!("pwm{idx}_enable"));
+            if enable.exists() && read::<u32>(&enable) == Some(0) {
+                let _ = write_value(&enable, 2);
+            }
+        }
+    }
+}
+
+const SAFEGUARD_HOLD: Duration = Duration::from_secs(2);
+const SAFEGUARD_COOLDOWN: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default, PartialEq, Eq)]
+enum SafeguardAction {
+    #[default]
+    None,
+    Engage,
+    Release,
+}
+
+#[derive(Default)]
+struct FanSafeguard {
+    engaged: bool,
+    hot_since: Option<std::time::Instant>,
+    cool_since: Option<std::time::Instant>,
+    cached_gpu_crit: Option<u8>,
+}
+
+impl FanSafeguard {
+    fn reset(&mut self) {
+        self.engaged = false;
+        self.hot_since = None;
+        self.cool_since = None;
+    }
+
+    fn step(
+        &mut self,
+        now: std::time::Instant,
+        cpu_temp: Option<f64>,
+        gpu_temp: Option<f64>,
+        thresholds: crate::safety::ThermalThresholds,
+    ) -> SafeguardAction {
+        let hot = cpu_temp.is_some_and(|t| t >= f64::from(thresholds.cpu_trigger))
+            || gpu_temp.is_some_and(|t| t >= f64::from(thresholds.gpu_trigger));
+        let cool = cpu_temp.is_none_or(|t| t <= f64::from(thresholds.cpu_release))
+            && gpu_temp.is_none_or(|t| t <= f64::from(thresholds.gpu_release));
+        if !self.engaged {
+            if hot {
+                let since = *self.hot_since.get_or_insert(now);
+                if now.duration_since(since) >= SAFEGUARD_HOLD {
+                    self.engaged = true;
+                    self.hot_since = None;
+                    self.cool_since = None;
+                    return SafeguardAction::Engage;
+                }
+            } else {
+                self.hot_since = None;
+            }
+        } else if cool {
+            let since = *self.cool_since.get_or_insert(now);
+            if now.duration_since(since) >= SAFEGUARD_COOLDOWN {
+                self.engaged = false;
+                self.hot_since = None;
+                self.cool_since = None;
+                return SafeguardAction::Release;
+            }
+        } else {
+            self.cool_since = None;
+        }
+        SafeguardAction::None
+    }
+}
+
 pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
+    clear_direct_fan_override();
     if switch_platform && current_base() != mode.base {
         let power_profile = if mode.base == SILENT {
             "power-saver"
@@ -807,25 +964,7 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         std::thread::sleep(Duration::from_millis(300));
     }
     cache_firmware_curves(current_base());
-    let requires_fans = read::<String>("/sys/class/dmi/id/board_name").is_some_and(|board| {
-        [
-            "GA402X", "GU604", "G513", "G713R", "G713P", "GU605", "GA605", "G634J", "G834J",
-            "G614J", "G814J", "FX507V", "FX507Z", "FX608", "FA608P", "G614F", "G614R", "G733",
-            "H7606",
-        ]
-        .iter()
-        .any(|part| board.contains(part))
-    });
-    let thermal_enabled = mode.cpu_temp.is_some_and(|temp| temp < DEFAULT_TEMP);
-    let fan_curves: [Option<Curve>; 3] = FANS.map(|fan| {
-        if mode.fans_apply || requires_fans && (mode.power_apply || thermal_enabled) {
-            Some(fix_curve(
-                mode.curve(fan).unwrap_or_else(|| factory(mode.base, fan)),
-            ))
-        } else {
-            None
-        }
-    });
+    let fan_curves = mode_fan_curves(mode);
     write_fans(fan_curves)?;
     let power = mode.power().collect::<Vec<_>>();
     if !power.is_empty() {
@@ -1363,6 +1502,7 @@ fn state_stamp() -> Option<(std::time::SystemTime, u64)> {
 fn watch_loop() -> Result<()> {
     let mut observed = None;
     let mut controller: Option<crate::thermal::Controller> = None;
+    let mut fan_safeguard = FanSafeguard::default();
     let mut applied: Option<(u8, Mode)> = None;
     let mut next_retry = std::time::Instant::now();
     let mut previous_uptime = uptime();
@@ -1416,6 +1556,10 @@ fn watch_loop() -> Result<()> {
         if resumed {
             observed = None;
             last_stamp = None;
+            if fan_safeguard.engaged {
+                clear_direct_fan_override();
+            }
+            fan_safeguard.reset();
             if let Some(previous) = controller.take() {
                 previous.restore(false);
             }
@@ -1450,6 +1594,10 @@ fn watch_loop() -> Result<()> {
                     }
                     if observed.is_none_or(|(last_ac, _)| last_ac != ac) && now >= next_retry {
                         let id = db.source(ac);
+                        if fan_safeguard.engaged {
+                            clear_direct_fan_override();
+                        }
+                        fan_safeguard.reset();
                         if let Some(previous) = controller.take() {
                             previous.restore(true);
                         }
@@ -1472,6 +1620,10 @@ fn watch_loop() -> Result<()> {
                             }
                         }
                     } else if base_changed {
+                        if fan_safeguard.engaged {
+                            clear_direct_fan_override();
+                        }
+                        fan_safeguard.reset();
                         if let Some(previous) = controller.take() {
                             previous.restore(false);
                         }
@@ -1494,6 +1646,10 @@ fn watch_loop() -> Result<()> {
                             .as_ref()
                             .is_none_or(|(id, previous)| *id != db.mode || previous != mode)
                         {
+                            if fan_safeguard.engaged {
+                                clear_direct_fan_override();
+                            }
+                            fan_safeguard.reset();
                             if let Some(previous) = controller.take() {
                                 previous.restore(
                                     applied.as_ref().is_some_and(|(id, old)| {
@@ -1524,8 +1680,66 @@ fn watch_loop() -> Result<()> {
             {
                 let _ = fs::remove_file("/var/lib/asus-power-omarchy/thermal-status.json");
             }
+            let monitoring_custom_fans = applied
+                .as_ref()
+                .is_some_and(|(_, mode)| needs_fan_safeguard(mode));
+            if monitoring_custom_fans {
+                let cpu_t = crate::cpu_temperature();
+                let gpu_t = crate::active_gpu_temperature();
+                let thresholds = crate::hardware_thermal_thresholds(fan_safeguard.cached_gpu_crit);
+                if fan_safeguard.cached_gpu_crit.is_none() && thresholds.gpu_source == "nvidia-smi"
+                {
+                    fan_safeguard.cached_gpu_crit = thresholds.gpu_crit;
+                }
+                match fan_safeguard.step(now, cpu_t, gpu_t, thresholds) {
+                    SafeguardAction::Engage => {
+                        if let Ok(_guard) = lock() {
+                            eprintln!(
+                                "ASUS Power safeguard: forcing 100% fan cooling (CPU={cpu_t:?}/{} °C [{}], GPU={gpu_t:?}/{} °C [{}])",
+                                thresholds.cpu_trigger,
+                                thresholds.cpu_source,
+                                thresholds.gpu_trigger,
+                                thresholds.gpu_source
+                            );
+                            apply_full_cooling_override();
+                        }
+                    }
+                    SafeguardAction::Release => {
+                        if let Ok(_guard) = lock()
+                            && let Some((_, ref mode)) = applied
+                        {
+                            clear_direct_fan_override();
+                            let _ = write_fans(mode_fan_curves(mode));
+                        }
+                    }
+                    SafeguardAction::None => {}
+                }
+            } else {
+                if fan_safeguard.engaged
+                    && let Ok(_guard) = lock()
+                {
+                    clear_direct_fan_override();
+                }
+                fan_safeguard.reset();
+            }
         }
-        crate::daemon::sleep_interruptible(Duration::from_secs(if controller.is_some() { 2 } else { 3 }));
+        let fast_poll = controller.is_some()
+            || applied
+                .as_ref()
+                .is_some_and(|(_, mode)| needs_fan_safeguard(mode));
+        crate::daemon::sleep_interruptible(Duration::from_secs(if fast_poll { 2 } else { 3 }));
+    }
+    if fan_safeguard.engaged {
+        clear_direct_fan_override();
+    }
+    if applied
+        .as_ref()
+        .is_some_and(|(_, mode)| needs_fan_safeguard(mode))
+        && let Ok(_guard) = lock()
+    {
+        // Hand low-ceiling custom curves back to BIOS auto control on daemon shutdown so
+        // no unsupervised curve can remain active in EC.
+        let _ = write_fans([None, None, None]);
     }
     if let Some(controller) = controller {
         controller.restore(true);
@@ -1652,5 +1866,83 @@ mod tests {
         let silent = spread_duplicate_temps([55, 62, 66, 70, 74, 78, 82, 82, 1, 5, 9, 14, 18, 23, 31, 31]);
         assert_eq!(&silent[0..8], &[55, 62, 66, 70, 74, 78, 82, 95]);
         assert_eq!(&silent[8..16], &[1, 5, 9, 14, 18, 23, 31, 31]);
+    }
+
+    #[test]
+    fn fan_safeguard_engages_on_sustained_high_temp_and_releases_with_hysteresis() {
+        let t0 = std::time::Instant::now();
+        let thresholds = crate::safety::ThermalThresholds::default();
+        let mut sg = FanSafeguard::default();
+        // Below 97 C does not trigger.
+        assert_eq!(sg.step(t0, Some(96.0), None, thresholds), SafeguardAction::None);
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(3), Some(96.5), None, thresholds),
+            SafeguardAction::None
+        );
+        // Brief spike >= 97 C does not trigger immediately.
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(4), Some(97.5), None, thresholds),
+            SafeguardAction::None
+        );
+        assert!(!sg.engaged);
+        // Sustained >= 97 C engages full cooling.
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(6), Some(97.2), None, thresholds),
+            SafeguardAction::Engage
+        );
+        assert!(sg.engaged);
+        // Hysteresis band (95 C) stays engaged.
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(12), Some(95.0), None, thresholds),
+            SafeguardAction::None
+        );
+        assert!(sg.engaged);
+        // Cooled to <= 94 C must hold for 5s before releasing.
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(14), Some(94.0), Some(75.0), thresholds),
+            SafeguardAction::None
+        );
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(19), Some(93.5), Some(74.0), thresholds),
+            SafeguardAction::Release
+        );
+        assert!(!sg.engaged);
+        // GPU overheating (>= 87 C) also triggers full cooling.
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(22), Some(70.0), Some(87.5), thresholds),
+            SafeguardAction::None
+        );
+        assert_eq!(
+            sg.step(t0 + Duration::from_secs(24), Some(72.0), Some(87.2), thresholds),
+            SafeguardAction::Engage
+        );
+    }
+
+    #[test]
+    fn fan_safeguard_skips_curves_that_already_reach_full_cooling() {
+        let mut adequate = Mode::new(BALANCED, "Full Curve");
+        adequate.fans_apply = true;
+        let full = [30, 40, 50, 60, 70, 80, 88, 95, 0, 0, 10, 20, 35, 55, 80, 100];
+        adequate.fan_cpu = Some(full);
+        adequate.fan_gpu = Some(full);
+        adequate.fan_mid = Some(full);
+        assert!(!needs_fan_safeguard(&adequate));
+
+        let mut quiet = adequate.clone();
+        quiet.fan_cpu = Some([30, 40, 50, 60, 70, 80, 88, 95, 0, 0, 5, 10, 15, 25, 35, 45]);
+        assert!(needs_fan_safeguard(&quiet));
+
+        let mut bios_only = quiet;
+        bios_only.fans_apply = false;
+        assert!(!needs_fan_safeguard(&bios_only));
+    }
+
+    #[test]
+    fn standalone_curve_enforces_full_cooling_when_daemon_is_inactive() {
+        let quiet = [30, 40, 50, 60, 70, 80, 88, 95, 0, 0, 5, 10, 15, 25, 35, 40];
+        assert_eq!(effective_curve(quiet, true)[15], 40);
+        let fallback = effective_curve(quiet, false);
+        assert_eq!(fallback[7], 95);
+        assert_eq!(fallback[15], 100);
     }
 }

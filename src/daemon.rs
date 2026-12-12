@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 static STOP: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
     fn signal(sig: std::ffi::c_int, handler: extern "C" fn(std::ffi::c_int)) -> usize;
@@ -16,6 +17,17 @@ extern "C" fn stop(_: std::ffi::c_int) {
 
 pub(crate) fn stopping() -> bool {
     STOP.load(Ordering::Relaxed)
+}
+
+pub(crate) fn active() -> bool {
+    if RUNNING.load(Ordering::Relaxed) && !stopping() {
+        return true;
+    }
+    crate::command(
+        "/usr/bin/systemctl",
+        &["is-active", "--quiet", "asus-power-omarchy.service"],
+    )
+    .is_ok()
 }
 
 pub(crate) fn sleep_interruptible(duration: std::time::Duration) {
@@ -36,6 +48,7 @@ pub(crate) fn serve(main_loop: impl FnOnce() -> Result<()>) -> Result<()> {
         signal(15, stop);
         signal(2, stop);
     }
+    RUNNING.store(true, Ordering::Relaxed);
     let modes = thread::Builder::new()
         .name("asus-modes".into())
         .spawn(crate::modes::watch)
@@ -65,6 +78,7 @@ pub(crate) fn serve(main_loop: impl FnOnce() -> Result<()>) -> Result<()> {
     };
     let result = main_loop();
     stop(0);
+    RUNNING.store(false, Ordering::Relaxed);
     modes.join().map_err(|_| "Mode controller panicked.")?;
     gpu.join().map_err(|_| "GPU controller panicked.")?;
     keys.join().map_err(|_| "Key listener panicked.")?;
