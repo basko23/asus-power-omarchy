@@ -53,8 +53,10 @@ For a Marketplace install, run `~/.config/omarchy/plugins/io.github.basko23.asus
 ## Preview
 
 <p align="center">
-  <img src="docs/screenshots/preview.png" alt="ASUS Power Management — Overview, Fans, and Power (Tokyo Night)" width="100%">
+  <img src="docs/screenshots/preview.png" alt="ASUS Power Management — Overview, Fans, and Power" width="100%">
 </p>
+
+The screenshots show sample readings. [Посмотреть интерфейс на русском](docs/screenshots/preview-ru.png).
 
 ---
 
@@ -68,7 +70,7 @@ For a Marketplace install, run `~/.config/omarchy/plugins/io.github.basko23.asus
 - **Live Power Breakdown Tooltip:** hover the Battery / AC telemetry tile to see live CPU/APU wattage, dGPU draw/sleep state, remaining platform draw, display brightness & ABM level, keyboard backlight, and active USB peripherals.
 - **AMD Adaptive Backlight (ABM):** dedicated `Off / 1 / 2 / 3 / 4` control in Overview and Mode Editor for built-in AMD eDP displays (`panel_power_savings`).
 - **AC / Battery Auto-Switch:** automatically switches between your chosen plugged-in and battery modes when power changes.
-- **Compact Icons Mode:** toggle "Icons only" to show compact mode icons in the panel and display the active mode icon directly on the Omarchy top bar button.
+- **Compact Icons Mode:** toggle "Icons only" to hide mode names in the panel. The Omarchy bar always shows the active mode icon.
 
 ### Cooling & Fans
 - **Interactive 8-Point Fan Curves** (`CPU`, `GPU`, `Mid`) on a crisp 20–95 °C grid with live hover tooltips on all modes, `±5` / `±1` step toggle, one-click `Silent / Balanced / Turbo` firmware curve presets, and real cached BIOS curves.
