@@ -663,6 +663,46 @@ pub(crate) fn active_gpu_temperature() -> Option<f64> {
     output.lines().next()?.trim().parse::<f64>().ok()
 }
 
+fn read_chunk(file: &mut fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::Read;
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(filled)
+}
+
+fn binaries_differ(local: &Path, root: &Path) -> bool {
+    let (Ok(local_meta), Ok(root_meta)) = (fs::metadata(local), fs::metadata(root)) else {
+        return false;
+    };
+    if local_meta.len() != root_meta.len() {
+        return true;
+    }
+    let (Ok(mut a), Ok(mut b)) = (fs::File::open(local), fs::File::open(root)) else {
+        return false;
+    };
+    let mut buf_a = [0u8; 8192];
+    let mut buf_b = [0u8; 8192];
+    loop {
+        let (Ok(na), Ok(nb)) = (read_chunk(&mut a, &mut buf_a), read_chunk(&mut b, &mut buf_b))
+        else {
+            return false;
+        };
+        if na != nb || buf_a[..na] != buf_b[..nb] {
+            return true;
+        }
+        if na == 0 {
+            return false;
+        }
+    }
+}
+
 fn status() -> Status {
     let gpu_state = gpu_modes::status();
     let gpu_active = gpu_state["runtime"].as_str() == Some("active");
@@ -730,23 +770,9 @@ fn status() -> Status {
         active_aura_profile: profiles::active_aura_profile(),
         keys: keys::load_config(),
         privileged_helper: Path::new("/usr/local/bin/asus-power-omarchy").is_file(),
-        helper_outdated: {
-            let root_path = Path::new("/usr/local/bin/asus-power-omarchy");
-            match (
-                env::current_exe().ok().and_then(|p| fs::metadata(p).ok()),
-                fs::metadata(root_path).ok(),
-            ) {
-                (Some(local), Some(root)) => {
-                    local.len() != root.len()
-                        || local
-                            .modified()
-                            .ok()
-                            .zip(root.modified().ok())
-                            .is_some_and(|(lm, rm)| lm > rm)
-                }
-                _ => false,
-            }
-        },
+        helper_outdated: env::current_exe()
+            .ok()
+            .is_some_and(|local| binaries_differ(&local, Path::new("/usr/local/bin/asus-power-omarchy"))),
         polkit_configured: Path::new(POLKIT_ACTION).is_file(),
         source_dir: env::var_os("HOME").and_then(|home| {
             let p = PathBuf::from(home)
@@ -1214,6 +1240,27 @@ mod tests {
 
         let already = cardwire_install_command("/usr/bin/yay", true, true);
         assert!(!already.contains("record-dep"));
+    }
+
+    #[test]
+    fn binaries_differ_compares_content_not_mtime() {
+        let dir = env::temp_dir().join(format!("asus-power-bin-cmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a");
+        let b = dir.join("b");
+        fs::write(&a, b"same-content").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&b, b"same-content").unwrap();
+        assert!(!binaries_differ(&a, &b));
+
+        fs::write(&b, b"diff-content").unwrap();
+        assert!(binaries_differ(&a, &b));
+
+        fs::write(&b, b"shorter").unwrap();
+        assert!(binaries_differ(&a, &b));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
