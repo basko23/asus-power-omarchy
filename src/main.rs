@@ -141,16 +141,19 @@ fn policies() -> Vec<PathBuf> {
         .collect()
 }
 
+fn policy_limits(path: &Path) -> Option<Limit> {
+    let limit = Limit {
+        current: read(path.join("scaling_max_freq"))?,
+        min: read(path.join("scaling_min_freq"))?,
+        max: read(path.join("cpuinfo_max_freq"))?,
+    };
+    (limit.min <= limit.max).then_some(limit)
+}
+
 fn frequency_limits(paths: &[PathBuf]) -> Option<Limit> {
     let limits = paths
         .iter()
-        .map(|path| {
-            Some(Limit {
-                current: read(path.join("scaling_max_freq"))?,
-                min: read(path.join("scaling_min_freq"))?,
-                max: read(path.join("cpuinfo_max_freq"))?,
-            })
-        })
+        .map(|path| policy_limits(path))
         .collect::<Option<Vec<_>>>()?;
     let limit = Limit {
         current: limits.iter().map(|limit| limit.current).max()?,
@@ -188,41 +191,46 @@ fn rollback_frequencies(applied: &[(PathBuf, u32)]) {
 }
 
 fn set_frequency(mhz: u32) -> Result<()> {
-    let paths = policies();
-    let limits = frequency_limits(&paths).ok_or("CPU frequency controls are unavailable.")?;
     let khz = mhz.checked_mul(1000).ok_or("Invalid frequency.")?;
-    // The driver can report 3201000 kHz (3201 MHz) as its firmware ceiling.
-    limits.check(khz)?;
-    let boost_enabled = read::<u32>(BOOST).map(|v| v != 0);
+    let paths = policies();
+    if paths.is_empty() {
+        return Err("CPU frequency controls are unavailable.".into());
+    }
+    apply_frequencies(&paths, |_, _| khz)
+}
+
+fn apply_frequencies(paths: &[PathBuf], ceiling: impl Fn(&Path, &Limit) -> u32) -> Result<()> {
+    // Validate every policy before the first write. A manual ceiling must fit all
+    // policies, while a reset can use each core group's own hardware maximum.
     let previous = paths
         .iter()
         .map(|path| {
-            let max_path = path.join("scaling_max_freq");
-            let p_min = read::<u32>(path.join("scaling_min_freq")).unwrap_or(limits.min);
-            let p_max = read::<u32>(path.join("cpuinfo_max_freq")).unwrap_or(limits.max);
-            let value =
-                read::<u32>(&max_path).ok_or("Cannot read the existing CPU frequency limit.")?;
-            Ok((max_path, value, p_min, p_max))
+            let limit = policy_limits(path).ok_or("CPU frequency controls are unavailable.")?;
+            let target = ceiling(path, &limit);
+            limit.check(target)?;
+            Ok((path.join("scaling_max_freq"), limit, target))
         })
         .collect::<Result<Vec<_>>>()?;
 
+    let boost_enabled = paths
+        .first()
+        .and_then(|path| read::<u32>(path.parent()?.join("boost")))
+        .map(|v| v != 0);
     let mut applied: Vec<(PathBuf, u32)> = Vec::with_capacity(previous.len());
-    for (path, old, p_min, p_max) in &previous {
-        let target = khz.clamp(*p_min, *p_max);
+    for (path, limit, target) in &previous {
         if let Err(error) = fs::write(path, format!("{target}\n")) {
             rollback_frequencies(&applied);
             return Err(format!("{}: {error}", path.display()));
         }
-        applied.push((path.clone(), *old));
+        applied.push((path.clone(), limit.current));
+        let accepted = |v| frequency_readback_ok(*target, v, limit.min, limit.max, boost_enabled);
         let mut actual = read::<u32>(path);
-        if !actual.is_some_and(|v| frequency_readback_ok(target, v, *p_min, *p_max, boost_enabled))
-        {
+        if !actual.is_some_and(accepted) {
             std::thread::sleep(std::time::Duration::from_millis(50));
             let _ = fs::write(path, format!("{target}\n"));
             actual = read::<u32>(path);
         }
-        if !actual.is_some_and(|v| frequency_readback_ok(target, v, *p_min, *p_max, boost_enabled))
-        {
+        if !actual.is_some_and(accepted) {
             rollback_frequencies(&applied);
             return Err(format!(
                 "{} did not retain the requested frequency limit ({} MHz).",
@@ -234,12 +242,8 @@ fn set_frequency(mhz: u32) -> Result<()> {
     Ok(())
 }
 
-fn reset_frequency() -> Result<()> {
-    let paths = policies();
-    let Some(limits) = frequency_limits(&paths) else {
-        return Ok(());
-    };
-    set_frequency(limits.max / 1000)
+fn reset_frequency(paths: &[PathBuf]) -> Result<()> {
+    apply_frequencies(paths, |_, limit| limit.max)
 }
 
 fn cpu_setting(name: &str) -> Option<String> {

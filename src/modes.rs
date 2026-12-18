@@ -172,9 +172,16 @@ impl Mode {
     fn hardware_matches(&self, other: &Self) -> bool {
         let mut comparable = self.clone();
         comparable.name.clone_from(&other.name);
+        comparable.icon.clone_from(&other.icon);
         comparable.cpu_temp = other.cpu_temp;
         comparable.cpu_temp_floor_w = other.cpu_temp_floor_w;
         &comparable == other
+    }
+
+    fn controls_match(&self, other: &Self) -> bool {
+        self.cpu_temp == other.cpu_temp
+            && self.cpu_temp_floor_w == other.cpu_temp_floor_w
+            && self.hardware_matches(other)
     }
 
     pub(crate) fn power(&self) -> impl Iterator<Item = (&str, u32)> {
@@ -1019,7 +1026,7 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
     if let Some(mhz) = mode.cpu_freq_mhz {
         crate::set_frequency(mhz)?;
     } else {
-        crate::reset_frequency()?;
+        crate::reset_frequency(&crate::policies())?;
     }
     let aspm_path = Path::new("/sys/module/pcie_aspm/parameters/policy");
     if aspm_path.exists() {
@@ -1038,12 +1045,41 @@ struct Baseline {
     cpu_epp: Option<String>,
     cpu_boost: Option<u32>,
     cpu_max_freq_mhz: Option<u32>,
+    cpu_max_freq_khz_by_policy: BTreeMap<String, u32>,
     pcie_aspm: Option<String>,
     overdrive: Option<u32>,
     adaptive_backlight: Option<u32>,
     charge_limit: Option<u32>,
     user_home: Option<String>,
     installed_deps: Vec<String>,
+}
+
+fn snapshot_frequencies(paths: &[PathBuf]) -> BTreeMap<String, u32> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_owned();
+            Some((name, read(path.join("scaling_max_freq"))?))
+        })
+        .collect()
+}
+
+impl Baseline {
+    fn restore_frequencies(&self, paths: &[PathBuf]) -> Result<()> {
+        // Older snapshots only recorded the highest ceiling across all policies.
+        let legacy = self
+            .cpu_max_freq_mhz
+            .filter(|_| self.cpu_max_freq_khz_by_policy.is_empty())
+            .and_then(|mhz| mhz.checked_mul(1000));
+        crate::apply_frequencies(paths, |path, limit| {
+            path.file_name()
+                .and_then(|name| self.cpu_max_freq_khz_by_policy.get(name.to_str()?))
+                .copied()
+                .or(legacy)
+                .unwrap_or(limit.max)
+                .clamp(limit.min, limit.max)
+        })
+    }
 }
 
 pub(crate) fn detect_user_home() -> Option<String> {
@@ -1098,18 +1134,20 @@ pub(crate) fn snapshot_baseline() -> Result<()> {
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
-    let policy0 = crate::policies().into_iter().next();
+    let policies = crate::policies();
+    let policy0 = policies.first();
+    let cpu_max_freq_khz_by_policy = snapshot_frequencies(&policies);
     let baseline = Baseline {
         platform_profile: laptop::platform_profile(),
         power_profile,
-        cpu_governor: policy0
-            .as_ref()
-            .and_then(|p| read::<String>(p.join("scaling_governor"))),
-        cpu_epp: policy0
-            .as_ref()
-            .and_then(|p| read::<String>(p.join("energy_performance_preference"))),
+        cpu_governor: policy0.and_then(|p| read::<String>(p.join("scaling_governor"))),
+        cpu_epp: policy0.and_then(|p| read::<String>(p.join("energy_performance_preference"))),
         cpu_boost: read::<u32>(crate::BOOST),
-        cpu_max_freq_mhz: crate::frequency_limits(&crate::policies()).map(|l| l.current / 1000),
+        cpu_max_freq_mhz: cpu_max_freq_khz_by_policy
+            .values()
+            .max()
+            .map(|khz| khz / 1000),
+        cpu_max_freq_khz_by_policy,
         pcie_aspm: current_aspm(),
         overdrive: read::<u32>(Path::new(crate::ARMOURY).join("panel_overdrive/current_value")),
         adaptive_backlight: laptop::adaptive_backlight(),
@@ -1196,10 +1234,8 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
     let boost_on = baseline.cpu_boost.map(|v| v != 0).unwrap_or(true);
     let epp_val = baseline.cpu_epp.as_deref().unwrap_or("balance_performance");
     let _ = policy(gov, boost_on, epp_val);
-    if let Some(mhz) = baseline.cpu_max_freq_mhz {
-        let _ = crate::set_frequency(mhz);
-    } else if let Some(limit) = crate::frequency_limits(&crate::policies()) {
-        let _ = crate::set_frequency(limit.max / 1000);
+    if let Err(error) = baseline.restore_frequencies(&crate::policies()) {
+        eprintln!("Restore CPU frequency limits: {error}");
     }
 
     // 4. Restore PCIe ASPM policy from baseline (fallback: default)
@@ -1642,10 +1678,9 @@ fn watch_loop() -> Result<()> {
                         last_stamp = state_stamp();
                     } else if observed.is_some_and(|(last_ac, _)| last_ac == ac) {
                         let mode = db.get(db.mode)?;
-                        if applied
-                            .as_ref()
-                            .is_none_or(|(id, previous)| *id != db.mode || previous != mode)
-                        {
+                        if applied.as_ref().is_none_or(|(id, previous)| {
+                            *id != db.mode || !previous.controls_match(mode)
+                        }) {
                             if fan_safeguard.engaged {
                                 clear_direct_fan_override();
                             }
@@ -1759,6 +1794,71 @@ pub(crate) fn watch() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_changes_leave_hardware_and_thermal_controls_untouched() {
+        let mode = Mode::new(SILENT, "Custom");
+        let mut edited = mode.clone();
+        edited.name = "Work".into();
+        edited.icon = Some("󰖔".into());
+        assert!(mode.hardware_matches(&edited));
+        assert!(mode.controls_match(&edited));
+        edited.cpu_temp = Some(80);
+        assert!(mode.hardware_matches(&edited));
+        assert!(!mode.controls_match(&edited));
+        edited.cpu_freq_mhz = Some(2500);
+        assert!(!mode.hardware_matches(&edited));
+    }
+
+    #[test]
+    fn heterogeneous_frequency_limits_reset_restore_and_roll_back_per_policy() {
+        let dir = std::env::temp_dir().join(format!("asus-freq-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let paths = [dir.join("policy0"), dir.join("policy8")];
+        for (path, max, current) in [
+            (&paths[0], "4465261", "4000123"),
+            (&paths[1], "3200000", "2900000"),
+        ] {
+            fs::create_dir(path).unwrap();
+            fs::write(path.join("cpuinfo_max_freq"), max).unwrap();
+            fs::write(path.join("scaling_min_freq"), "400000").unwrap();
+            fs::write(path.join("scaling_max_freq"), current).unwrap();
+        }
+        let saved = Baseline {
+            cpu_max_freq_khz_by_policy: snapshot_frequencies(&paths),
+            ..Baseline::default()
+        };
+        let current = || {
+            paths
+                .each_ref()
+                .map(|p| read::<u32>(p.join("scaling_max_freq")).unwrap())
+        };
+        assert!(crate::apply_frequencies(&paths, |_, _| 4_000_000).is_err());
+        assert_eq!(current(), [4_000_123, 2_900_000]);
+        crate::reset_frequency(&paths).unwrap();
+        assert_eq!(current(), [4_465_261, 3_200_000]);
+        let legacy: Baseline = serde_json::from_str(r#"{"cpu_max_freq_mhz":4200}"#).unwrap();
+        legacy.restore_frequencies(&paths).unwrap();
+        assert_eq!(current(), [4_200_000, 3_200_000]);
+        saved.restore_frequencies(&paths).unwrap();
+        assert_eq!(current(), [4_000_123, 2_900_000]);
+
+        // Make the second policy unwritable after its old value has been read.
+        let result = crate::apply_frequencies(&paths, |path, _| {
+            if path == paths[1] {
+                let file = path.join("scaling_max_freq");
+                fs::remove_file(&file).unwrap();
+                fs::create_dir(file).unwrap();
+            }
+            2_500_000
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            read::<u32>(paths[0].join("scaling_max_freq")),
+            Some(4_000_123)
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn assigning_inactive_battery_preserves_the_ac_mode_and_skips_hardware() {
