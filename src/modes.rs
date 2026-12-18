@@ -852,10 +852,12 @@ fn needs_fan_safeguard(mode: &Mode) -> bool {
         .any(|curve| curve[15] < 100)
 }
 
-fn apply_full_cooling_override() {
+fn apply_full_cooling_override() -> Result<()> {
     const MAX_CURVE: Curve = [
         20, 30, 40, 50, 60, 70, 80, 95, 100, 100, 100, 100, 100, 100, 100, 100,
     ];
+    let mut applied_any = false;
+    let mut last_error = None;
     if let Some(hwmon) = fan_hwmon() {
         let curves = FANS.map(|fan| {
             let idx = FANS.iter().position(|&f| f == fan)? + 1;
@@ -864,26 +866,47 @@ fn apply_full_cooling_override() {
                 .exists()
                 .then_some(MAX_CURVE)
         });
-        let _ = write_fans(curves);
+        if curves.iter().any(Option::is_some) {
+            match write_fans(curves) {
+                Ok(()) => applied_any = true,
+                Err(error) => last_error = Some(error),
+            }
+        }
     }
     if let Some(direct) = asus_hwmon() {
         for idx in 1..=3 {
             let enable = direct.join(format!("pwm{idx}_enable"));
             if enable.exists() {
-                let _ = write_value(&enable, 0);
+                match write_value(&enable, 0) {
+                    Ok(()) => applied_any = true,
+                    Err(error) => last_error = Some(error),
+                }
             }
         }
     }
+    if applied_any {
+        Ok(())
+    } else {
+        Err(last_error.unwrap_or_else(|| "No controllable fan interface available.".into()))
+    }
 }
 
-fn clear_direct_fan_override() {
+fn clear_direct_fan_override() -> Result<()> {
+    let mut last_error = None;
     if let Some(direct) = asus_hwmon() {
         for idx in 1..=3 {
             let enable = direct.join(format!("pwm{idx}_enable"));
-            if enable.exists() && read::<u32>(&enable) == Some(0) {
-                let _ = write_value(&enable, 2);
+            if enable.exists()
+                && read::<u32>(&enable) == Some(0)
+                && let Err(error) = write_value(&enable, 2)
+            {
+                last_error = Some(error);
             }
         }
+    }
+    match last_error {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 
@@ -894,13 +917,18 @@ const SAFEGUARD_COOLDOWN: Duration = Duration::from_secs(5);
 enum SafeguardAction {
     #[default]
     None,
-    Engage,
+    Engage {
+        cpu_hot: bool,
+        gpu_hot: bool,
+    },
     Release,
 }
 
 #[derive(Default)]
 struct FanSafeguard {
     engaged: bool,
+    cpu_triggered: bool,
+    gpu_triggered: bool,
     hot_since: Option<std::time::Instant>,
     cool_since: Option<std::time::Instant>,
     cached_gpu_crit: Option<u8>,
@@ -909,39 +937,72 @@ struct FanSafeguard {
 impl FanSafeguard {
     fn reset(&mut self) {
         self.engaged = false;
+        self.cpu_triggered = false;
+        self.gpu_triggered = false;
         self.hot_since = None;
         self.cool_since = None;
     }
 
-    fn step(
+    fn confirm_engaged(&mut self, cpu_hot: bool, gpu_hot: bool) {
+        self.engaged = true;
+        self.cpu_triggered |= cpu_hot;
+        self.gpu_triggered |= gpu_hot;
+        self.hot_since = None;
+        self.cool_since = None;
+    }
+
+    fn confirm_released(&mut self) {
+        self.reset();
+    }
+
+    fn evaluate(
         &mut self,
         now: std::time::Instant,
         cpu_temp: Option<f64>,
         gpu_temp: Option<f64>,
         thresholds: crate::safety::ThermalThresholds,
     ) -> SafeguardAction {
-        let hot = cpu_temp.is_some_and(|t| t >= f64::from(thresholds.cpu_trigger))
-            || gpu_temp.is_some_and(|t| t >= f64::from(thresholds.gpu_trigger));
-        let cool = cpu_temp.is_none_or(|t| t <= f64::from(thresholds.cpu_release))
-            && gpu_temp.is_none_or(|t| t <= f64::from(thresholds.gpu_release));
+        let cpu_hot = cpu_temp.is_some_and(|t| t >= f64::from(thresholds.cpu_trigger));
+        let gpu_hot = gpu_temp.is_some_and(|t| t >= f64::from(thresholds.gpu_trigger));
+        let hot = cpu_hot || gpu_hot;
         if !self.engaged {
             if hot {
                 let since = *self.hot_since.get_or_insert(now);
                 if now.duration_since(since) >= SAFEGUARD_HOLD {
-                    self.engaged = true;
-                    self.hot_since = None;
-                    self.cool_since = None;
-                    return SafeguardAction::Engage;
+                    // Do not set self.engaged here; wait for confirm_engaged()
+                    // after the hardware override succeeds.
+                    return SafeguardAction::Engage { cpu_hot, gpu_hot };
                 }
             } else {
                 self.hot_since = None;
             }
-        } else if cool {
+            return SafeguardAction::None;
+        }
+
+        if cpu_hot {
+            self.cpu_triggered = true;
+        }
+        if gpu_hot {
+            self.gpu_triggered = true;
+        }
+
+        // Never treat a missing reading from a triggering sensor (or both sensors)
+        // as evidence that the hardware cooled down.
+        let has_reading = cpu_temp.is_some() || gpu_temp.is_some();
+        let cpu_cool = if self.cpu_triggered {
+            cpu_temp.is_some_and(|t| t <= f64::from(thresholds.cpu_release))
+        } else {
+            cpu_temp.is_none_or(|t| t <= f64::from(thresholds.cpu_release))
+        };
+        let gpu_cool = if self.gpu_triggered {
+            gpu_temp.is_some_and(|t| t <= f64::from(thresholds.gpu_release))
+        } else {
+            gpu_temp.is_none_or(|t| t <= f64::from(thresholds.gpu_release))
+        };
+        if has_reading && cpu_cool && gpu_cool {
             let since = *self.cool_since.get_or_insert(now);
             if now.duration_since(since) >= SAFEGUARD_COOLDOWN {
-                self.engaged = false;
-                self.hot_since = None;
-                self.cool_since = None;
+                // Keep self.engaged true until confirm_released() succeeds.
                 return SafeguardAction::Release;
             }
         } else {
@@ -952,7 +1013,7 @@ impl FanSafeguard {
 }
 
 pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
-    clear_direct_fan_override();
+    let _ = clear_direct_fan_override();
     if switch_platform && current_base() != mode.base {
         let power_profile = if mode.base == SILENT {
             "power-saver"
@@ -1593,7 +1654,7 @@ fn watch_loop() -> Result<()> {
             observed = None;
             last_stamp = None;
             if fan_safeguard.engaged {
-                clear_direct_fan_override();
+                let _ = clear_direct_fan_override();
             }
             fan_safeguard.reset();
             if let Some(previous) = controller.take() {
@@ -1631,7 +1692,7 @@ fn watch_loop() -> Result<()> {
                     if observed.is_none_or(|(last_ac, _)| last_ac != ac) && now >= next_retry {
                         let id = db.source(ac);
                         if fan_safeguard.engaged {
-                            clear_direct_fan_override();
+                            let _ = clear_direct_fan_override();
                         }
                         fan_safeguard.reset();
                         if let Some(previous) = controller.take() {
@@ -1657,7 +1718,7 @@ fn watch_loop() -> Result<()> {
                         }
                     } else if base_changed {
                         if fan_safeguard.engaged {
-                            clear_direct_fan_override();
+                            let _ = clear_direct_fan_override();
                         }
                         fan_safeguard.reset();
                         if let Some(previous) = controller.take() {
@@ -1682,7 +1743,7 @@ fn watch_loop() -> Result<()> {
                             *id != db.mode || !previous.controls_match(mode)
                         }) {
                             if fan_safeguard.engaged {
-                                clear_direct_fan_override();
+                                let _ = clear_direct_fan_override();
                             }
                             fan_safeguard.reset();
                             if let Some(previous) = controller.take() {
@@ -1726,25 +1787,43 @@ fn watch_loop() -> Result<()> {
                 {
                     fan_safeguard.cached_gpu_crit = thresholds.gpu_crit;
                 }
-                match fan_safeguard.step(now, cpu_t, gpu_t, thresholds) {
-                    SafeguardAction::Engage => {
+                match fan_safeguard.evaluate(now, cpu_t, gpu_t, thresholds) {
+                    SafeguardAction::Engage { cpu_hot, gpu_hot } => {
                         if let Ok(_guard) = lock() {
-                            eprintln!(
-                                "ASUS Power safeguard: forcing 100% fan cooling (CPU={cpu_t:?}/{} °C [{}], GPU={gpu_t:?}/{} °C [{}])",
-                                thresholds.cpu_trigger,
-                                thresholds.cpu_source,
-                                thresholds.gpu_trigger,
-                                thresholds.gpu_source
-                            );
-                            apply_full_cooling_override();
+                            match apply_full_cooling_override() {
+                                Ok(()) => {
+                                    fan_safeguard.confirm_engaged(cpu_hot, gpu_hot);
+                                    eprintln!(
+                                        "ASUS Power safeguard: forcing 100% fan cooling (CPU={cpu_t:?}/{} °C [{}], GPU={gpu_t:?}/{} °C [{}])",
+                                        thresholds.cpu_trigger,
+                                        thresholds.cpu_source,
+                                        thresholds.gpu_trigger,
+                                        thresholds.gpu_source
+                                    );
+                                }
+                                Err(error) => {
+                                    eprintln!(
+                                        "ASUS Power safeguard: failed to apply 100% fan cooling (will retry): {error}"
+                                    );
+                                }
+                            }
                         }
                     }
                     SafeguardAction::Release => {
                         if let Ok(_guard) = lock()
                             && let Some((_, ref mode)) = applied
                         {
-                            clear_direct_fan_override();
-                            let _ = write_fans(mode_fan_curves(mode));
+                            if let Err(error) = clear_direct_fan_override() {
+                                eprintln!(
+                                    "ASUS Power safeguard: failed to clear direct fan override (will retry): {error}"
+                                );
+                            } else if let Err(error) = write_fans(mode_fan_curves(mode)) {
+                                eprintln!(
+                                    "ASUS Power safeguard: failed to restore custom fan curves (will retry): {error}"
+                                );
+                            } else {
+                                fan_safeguard.confirm_released();
+                            }
                         }
                     }
                     SafeguardAction::None => {}
@@ -1753,7 +1832,7 @@ fn watch_loop() -> Result<()> {
                 if fan_safeguard.engaged
                     && let Ok(_guard) = lock()
                 {
-                    clear_direct_fan_override();
+                    let _ = clear_direct_fan_override();
                 }
                 fan_safeguard.reset();
             }
@@ -1765,7 +1844,7 @@ fn watch_loop() -> Result<()> {
         crate::daemon::sleep_interruptible(Duration::from_secs(if fast_poll { 2 } else { 3 }));
     }
     if fan_safeguard.engaged {
-        clear_direct_fan_override();
+        let _ = clear_direct_fan_override();
     }
     if applied
         .as_ref()
@@ -1974,48 +2053,99 @@ mod tests {
         let thresholds = crate::safety::ThermalThresholds::default();
         let mut sg = FanSafeguard::default();
         // Below 97 C does not trigger.
-        assert_eq!(sg.step(t0, Some(96.0), None, thresholds), SafeguardAction::None);
+        assert_eq!(sg.evaluate(t0, Some(96.0), None, thresholds), SafeguardAction::None);
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(3), Some(96.5), None, thresholds),
+            sg.evaluate(t0 + Duration::from_secs(3), Some(96.5), None, thresholds),
             SafeguardAction::None
         );
         // Brief spike >= 97 C does not trigger immediately.
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(4), Some(97.5), None, thresholds),
+            sg.evaluate(t0 + Duration::from_secs(4), Some(97.5), None, thresholds),
             SafeguardAction::None
         );
         assert!(!sg.engaged);
-        // Sustained >= 97 C engages full cooling.
+        // Sustained >= 97 C requests engagement but does not mark engaged until confirmed.
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(6), Some(97.2), None, thresholds),
-            SafeguardAction::Engage
+            sg.evaluate(t0 + Duration::from_secs(6), Some(97.2), None, thresholds),
+            SafeguardAction::Engage {
+                cpu_hot: true,
+                gpu_hot: false
+            }
+        );
+        assert!(!sg.engaged);
+        // Without confirm_engaged(), the next poll retries Engage immediately.
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(8), Some(97.3), None, thresholds),
+            SafeguardAction::Engage {
+                cpu_hot: true,
+                gpu_hot: false
+            }
+        );
+        sg.confirm_engaged(true, false);
+        assert!(sg.engaged);
+        // Missing reading from the triggering CPU sensor must retain full cooling.
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(10), None, Some(60.0), thresholds),
+            SafeguardAction::None
+        );
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(18), None, None, thresholds),
+            SafeguardAction::None
         );
         assert!(sg.engaged);
         // Hysteresis band (95 C) stays engaged.
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(12), Some(95.0), None, thresholds),
+            sg.evaluate(t0 + Duration::from_secs(20), Some(95.0), None, thresholds),
             SafeguardAction::None
         );
         assert!(sg.engaged);
-        // Cooled to <= 94 C must hold for 5s before releasing.
+        // Cooled to <= 94 C must hold for 5s before requesting release.
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(14), Some(94.0), Some(75.0), thresholds),
+            sg.evaluate(t0 + Duration::from_secs(22), Some(94.0), Some(75.0), thresholds),
             SafeguardAction::None
         );
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(19), Some(93.5), Some(74.0), thresholds),
+            sg.evaluate(t0 + Duration::from_secs(27), Some(93.5), Some(74.0), thresholds),
             SafeguardAction::Release
         );
+        // Stays engaged until confirm_released() succeeds.
+        assert!(sg.engaged);
+        sg.confirm_released();
         assert!(!sg.engaged);
-        // GPU overheating (>= 87 C) also triggers full cooling.
+        // GPU overheating (>= 87 C) also triggers full cooling and requires GPU reading to release.
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(22), Some(70.0), Some(87.5), thresholds),
+            sg.evaluate(t0 + Duration::from_secs(30), Some(70.0), Some(87.5), thresholds),
             SafeguardAction::None
         );
         assert_eq!(
-            sg.step(t0 + Duration::from_secs(24), Some(72.0), Some(87.2), thresholds),
-            SafeguardAction::Engage
+            sg.evaluate(t0 + Duration::from_secs(32), Some(72.0), Some(87.2), thresholds),
+            SafeguardAction::Engage {
+                cpu_hot: false,
+                gpu_hot: true
+            }
         );
+        sg.confirm_engaged(false, true);
+        // Missing GPU reading while GPU triggered must NOT release even if CPU is cool.
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(40), Some(55.0), None, thresholds),
+            SafeguardAction::None
+        );
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(48), Some(55.0), None, thresholds),
+            SafeguardAction::None
+        );
+        assert!(sg.engaged);
+        // Valid cool GPU reading held for 5s allows release.
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(50), Some(55.0), Some(77.0), thresholds),
+            SafeguardAction::None
+        );
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(55), Some(55.0), Some(76.0), thresholds),
+            SafeguardAction::Release
+        );
+        sg.confirm_released();
+        assert!(!sg.engaged);
     }
 
     #[test]
