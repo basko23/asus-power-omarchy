@@ -61,7 +61,8 @@ case "${1:-user}" in
     sudo install -Dm644 polkit/50-asus-power-omarchy.rules /etc/polkit-1/rules.d/50-asus-power-omarchy.rules
     sudo /usr/local/bin/asus-power-omarchy snapshot-baseline || true
     sudo systemctl daemon-reload
-    sudo systemctl enable --now asus-power-omarchy.service
+    sudo systemctl enable asus-power-omarchy.service
+    sudo systemctl restart asus-power-omarchy.service
     ;;
   disable)
     if [ -x /usr/local/bin/asus-power-omarchy ]; then

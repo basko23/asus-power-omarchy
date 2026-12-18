@@ -42,7 +42,7 @@ cd asus-power-omarchy && git fetch origin && git checkout --detach COMMIT_SHA &&
 cd asus-power-omarchy && ./install.sh uninstall
 ```
 
-*(Or remove via **Omarchy Plugin Settings** / `omarchy plugin remove io.github.basko23.asus-power` — the background daemon detects removal within 15 seconds, restores `/var/lib/asus-power-omarchy/baseline.json`, removes plugin-installed packages, and cleans up the systemd service, Polkit rule, and state automatically.)*
+For a Marketplace install, run `~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh uninstall` before removing the plugin in Omarchy. The system service runs with `ProtectHome=true` and cannot reliably detect removal from Plugin Settings. The uninstall script restores the saved hardware settings and removes the helper, service, and Polkit rule.
 
 > Requires Rust (`cargo`). `./install.sh user` builds the release binary locally from the checked-out commit and installs the Omarchy plugin (`io.github.basko23.asus-power`); `./install.sh system` verifies a clean detached-`HEAD` checkout, rebuilds and checks the embedded binary SHA, and installs the root helper, systemd daemon, and scoped Polkit rule.
 >

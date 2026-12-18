@@ -468,14 +468,25 @@ fn ryzenadj_path() -> Option<&'static str> {
         .find(|path| Path::new(path).is_file())
 }
 
-fn command(program: &str, args: &[&str]) -> Result<String> {
-    let result = Command::new("/usr/bin/timeout")
-        .args(["--kill-after=2s", "8s", program])
-        .args(args)
+fn helper_command(program: &str, args: &[&str]) -> Command {
+    // Interrupting pacman mid-transaction can leave a partial install.
+    let mut cmd = if program == "/usr/bin/pacman" {
+        Command::new(program)
+    } else {
+        let mut timeout = Command::new("/usr/bin/timeout");
+        timeout.args(["--kill-after=2s", "8s", program]);
+        timeout
+    };
+    cmd.args(args)
         .env_clear()
         .env("PATH", "/usr/bin")
         .env("LC_ALL", "C")
-        .current_dir("/")
+        .current_dir("/");
+    cmd
+}
+
+fn command(program: &str, args: &[&str]) -> Result<String> {
+    let result = helper_command(program, args)
         .output()
         .map_err(|error| format!("{program}: {error}"))?;
     let stdout = String::from_utf8_lossy(&result.stdout);
@@ -1130,6 +1141,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_package_transactions_bypass_the_short_timeout() {
+        let package = helper_command("/usr/bin/pacman", &["-S", "asusctl"]);
+        assert_eq!(package.get_program(), "/usr/bin/pacman");
+        assert!(package.get_args().eq(["-S", "asusctl"]));
+        assert_eq!(package.get_current_dir(), Some(Path::new("/")));
+        let query = helper_command("/usr/bin/systemctl", &["is-active", "asusd"]);
+        assert_eq!(query.get_program(), "/usr/bin/timeout");
+        assert!(query.get_args().any(|arg| arg == "8s"));
+        assert!(package.get_envs().eq(query.get_envs()));
+    }
 
     #[test]
     fn rejects_values_outside_firmware_range() {
