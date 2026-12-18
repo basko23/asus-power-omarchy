@@ -564,9 +564,9 @@ fn power_breakdown(total_w: Option<f64>, gpu_live: Option<&Gpu>, gpu_active: boo
     } else {
         Some(0.0)
     };
-    let other_w = match (total_w, apu_w) {
-        (Some(total), Some(apu)) => {
-            let diff = total - apu - dgpu_w.unwrap_or(0.0);
+    let other_w = match (total_w, apu_w, dgpu_w) {
+        (Some(total), Some(apu), Some(dgpu)) => {
+            let diff = total - apu - dgpu;
             (diff > 0.2).then_some(diff)
         }
         _ => None,

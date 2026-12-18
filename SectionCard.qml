@@ -4,8 +4,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Visually distinct settings block with a unified icon+accent mini-badge
-// for exact vertical grid alignment across every card.
+// Keep a fixed icon column and let long headings wrap before the controls.
 Rectangle {
   id: root
   property string title: ""
@@ -20,7 +19,7 @@ Rectangle {
   radius: Style.cornerRadius
   color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.055)
   border.width: 1
-  border.color: titleMouse.containsMouse && root.hint !== ""
+  border.color: titleMouse.hovered && root.hint !== ""
     ? root.accentColor
     : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
 
@@ -43,104 +42,79 @@ Rectangle {
     anchors.margins: Style.spacing.lg
     spacing: Style.spacing.md
 
-    RowLayout {
-      id: headerRow
+    GridLayout {
       width: parent.width
       visible: root.title !== "" || rightSlot.children.length > 0
-      spacing: Style.spacing.sm
+      columns: titleRow.implicitWidth + columnSpacing + rightSlot.implicitWidth > width ? 1 : 2
+      columnSpacing: Style.spacing.lg
+      rowSpacing: Style.spacing.md
 
-      Item {
+      RowLayout {
+        id: titleRow
         Layout.fillWidth: true
-        implicitHeight: Math.max(titleRow.implicitHeight, Style.space(24))
+        Layout.minimumHeight: Style.space(24)
+        spacing: Style.spacing.md
 
-        Row {
-          id: titleRow
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.space(6)
+        Rectangle {
+          visible: root.icon !== ""
+          implicitWidth: Style.space(22)
+          implicitHeight: implicitWidth
+          radius: Style.cornerRadius
+          color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
 
-          // Borderless accent-bar + icon mini-block with fixed width so all titles align on one vertical axis
-          Item {
-            visible: root.icon !== "" || root.title !== ""
-            width: root.icon !== "" ? Style.space(22) : Style.space(4)
-            height: Style.space(20)
-            anchors.verticalCenter: parent.verticalCenter
-
-            Rectangle {
-              id: accentBar
-              anchors.left: parent.left
-              anchors.verticalCenter: parent.verticalCenter
-              width: Style.space(3)
-              height: Style.space(13)
-              radius: Style.space(2)
-              color: root.accentColor
-              opacity: 0.9
-            }
-
-            Text {
-              visible: root.icon !== ""
-              anchors.left: accentBar.right
-              anchors.leftMargin: Style.space(5)
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: root.icon
-              color: root.accentColor
-              font.family: Style.font.family
-              font.pixelSize: Style.font.bodySmall
-            }
-          }
-
-          Row {
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(6)
-
-            Text {
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: root.title
-              color: Commons.Color.popups.text
-              opacity: 0.94
-              font.family: Style.font.family
-              font.pixelSize: Style.font.bodySmall
-              font.bold: true
-            }
-
-            InfoHint {
-              anchors.verticalCenter: parent.verticalCenter
-              title: root.title
-              hint: root.hint
-            }
+          OpticalGlyph {
+            anchors.fill: parent
+            text: root.icon
+            color: root.accentColor
+            fontSize: Style.font.icon
+            paintedSize: Style.space(13)
           }
         }
 
-        MouseArea {
+        Text {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          Layout.maximumWidth: Math.ceil(implicitWidth) + 1
+          textFormat: Text.PlainText
+          text: root.title
+          wrapMode: Text.Wrap
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+        }
+
+        InfoHint {
+          title: root.title
+          hint: root.hint
+        }
+
+        Item { Layout.fillWidth: true }
+
+        HoverHandler {
           id: titleMouse
-          anchors.fill: titleRow
-          hoverEnabled: root.hint !== ""
-          acceptedButtons: Qt.NoButton
-          cursorShape: root.hint !== "" ? Qt.WhatsThisCursor : Qt.ArrowCursor
-          onEntered: {
+          enabled: root.hint !== ""
+          cursorShape: Qt.WhatsThisCursor
+          onHoveredChanged: {
             const host = root.findHost()
-            if (host && root.hint !== "") host.setHint(root.title, root.hint, root)
-          }
-          onExited: {
-            const host = root.findHost()
-            if (host) host.clearHint(root)
+            if (!host) return
+            if (hovered) host.setHint(root.title, root.hint, root)
+            else host.clearHint(root)
           }
         }
       }
 
       Row {
         id: rightSlot
-        spacing: Style.spacing.xs
-        Layout.alignment: Qt.AlignVCenter
+        spacing: Style.spacing.sm
+        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
       }
     }
 
     Column {
       id: bodyColumn
       width: parent.width
-      visible: children.length > 0
-      spacing: Style.spacing.sm
+      spacing: Style.spacing.md
     }
   }
 

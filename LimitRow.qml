@@ -39,8 +39,10 @@ ColumnLayout {
   }
 
   function adjust(value) {
-    draft = Math.max(lower, Math.min(upper, Math.round(value)))
-    edited(draft)
+    const next = Math.max(lower, Math.min(upper, Math.round(value)))
+    // In the mode editor the parent owns the draft, including unset values.
+    draft = stageOnly ? null : next
+    edited(next)
   }
 
   onCurrentChanged: draft = null
@@ -55,9 +57,12 @@ ColumnLayout {
 
       RowLayout {
         Layout.fillWidth: true
-        spacing: Style.spacing.xs
+        spacing: Style.spacing.md
 
         Text {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          Layout.maximumWidth: Math.ceil(implicitWidth) + 1
           text: root.label
           textFormat: Text.PlainText
           elide: Text.ElideRight
@@ -67,17 +72,20 @@ ColumnLayout {
         }
 
         InfoHint {
+          Layout.minimumWidth: implicitWidth
           title: root.label
           hint: root.hint
         }
 
-        Item { Layout.fillWidth: true; height: 1 }
+        Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
       }
 
       Text {
+        Layout.fillWidth: true
         visible: root.hasCurrent && (root.dirty || slider.dragging)
         text: root.currentPrefix.arg(root.format(root.current))
         textFormat: Text.PlainText
+        elide: Text.ElideRight
         color: Commons.Color.popups.text
         opacity: 0.72
         font.family: Style.font.family
@@ -101,6 +109,9 @@ ColumnLayout {
       Text {
         id: valueLabel
         anchors.centerIn: parent
+        width: Math.max(0, parent.width - Style.space(12))
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
         text: slider.dragging ? root.format(Math.round(slider.liveValue))
           : root.hasCurrent || root.draft !== null ? root.format(root.selectedValue) : root.unsetLabel
         textFormat: Text.PlainText

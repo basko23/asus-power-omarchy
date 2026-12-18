@@ -8,6 +8,7 @@ Item {
   property string title: ""
   property var curve: null
   property var safety: ({})
+  property bool editable: false
   property color lineColor: Commons.Color.accent
   signal changed(var curve)
 
@@ -43,15 +44,17 @@ Item {
       + 2 * Math.max(0, temperature - (safety.fan_ramp_start ?? 75)))
   }
   function updatePoint(x, y) {
-    const points = root.dragCurve.slice()
+    // Recompute from the original so reversing a drag also restores later points.
+    const points = root.curve.slice()
     const step = root.dragStep
     const rawTemp = root.firstTemp + (x - root.marginLeft) * (root.lastTemp - root.firstTemp) / root.plotWidth
     const rawDuty = 100 - (y - root.marginTop) * 100 / root.plotHeight
     const temp = Math.round(rawTemp / step) * step
     const duty = Math.round(rawDuty / step) * step
     const minGap = root.fineStep ? 1 : 2
-    const minTemp = point === 0 ? root.firstTemp : Math.min(root.lastTemp - (7 - point) * minGap, points[point - 1] + minGap)
-    const maxTemp = point === 7 ? root.lastTemp : Math.max(minTemp, points[point + 1] - minGap)
+    // Firmware can leave just 1 °C between neighbours, even in coarse mode.
+    const minTemp = point === 0 ? root.firstTemp : Math.min(points[point], points[point - 1] + minGap)
+    const maxTemp = point === 7 ? root.lastTemp : Math.max(points[point], points[point + 1] - minGap)
     points[point] = Math.max(minTemp, Math.min(maxTemp, temp))
     const lower = Math.max(root.floorFor(point, points[point]), point === 0 ? 0 : points[point + 7])
     const upper = point === 7 ? 100 : points[point + 9]
@@ -62,19 +65,31 @@ Item {
     root.dragCurve = points
   }
 
-  onCurveChanged: graph.requestPaint()
+  function cancelDrag() {
+    dragCurve = null
+    point = -1
+  }
+
+  onDraggingChanged: draggingChangedByUser(dragging)
+  onCurveChanged: {
+    if (dragging) cancelDrag()
+    graph.requestPaint()
+  }
   onDragCurveChanged: graph.requestPaint()
+  onTitleChanged: graph.requestPaint()
   onLineColorChanged: graph.requestPaint()
   onPointChanged: graph.requestPaint()
   onHoveredPointChanged: graph.requestPaint()
   onWidthChanged: graph.requestPaint()
   onHeightChanged: graph.requestPaint()
-  onEnabledChanged: graph.requestPaint()
+  onEditableChanged: {
+    if (!editable && dragging) cancelDrag()
+    graph.requestPaint()
+  }
   onVisibleChanged: {
-    if (!visible && point >= 0) {
-      dragCurve = null
-      point = -1
-      draggingChangedByUser(false)
+    if (!visible) {
+      hoveredPoint = -1
+      if (dragging) cancelDrag()
     }
   }
 
@@ -95,7 +110,7 @@ Item {
     color: Style.selectedFillFor(Commons.Color.popups.text, Commons.Color.accent)
     border.width: 1
     border.color: Commons.Color.popups.border
-    opacity: root.enabled ? 0.55 : 0.35
+    opacity: root.editable ? 0.55 : 0.35
   }
 
   Canvas {
@@ -160,7 +175,7 @@ Item {
       }
       ctx.lineTo(root.xFor(points[7]), root.yFor(0))
       ctx.closePath()
-      ctx.fillStyle = Qt.rgba(root.lineColor.r, root.lineColor.g, root.lineColor.b, root.enabled ? 0.14 : 0.08)
+      ctx.fillStyle = Qt.rgba(root.lineColor.r, root.lineColor.g, root.lineColor.b, root.editable ? 0.14 : 0.08)
       ctx.fill()
 
       // Curve line
@@ -195,18 +210,20 @@ Item {
       if (activeIdx >= 0) {
         const readout = Commons.I18n.formatNumber(points[activeIdx], 0) + " °C  ·  "
           + Commons.I18n.formatNumber(points[activeIdx + 8], 0) + "%"
-        const rightPad = root.enabled ? (root.marginRight + stepPill.width + Style.space(8)) : root.marginRight
+        const rightPad = root.editable ? (root.marginRight + stepPill.width + Style.space(8)) : root.marginRight
         ctx.fillStyle = root.lineColor
         ctx.textAlign = "right"
         ctx.font = "bold " + Style.font.bodySmall + "px " + Style.font.family
-        ctx.fillText(readout, root.width - rightPad, Style.space(19))
+        // The point tooltip still shows these values when the header is narrow.
+        if (ctx.measureText(root.title).width + Style.spacing.lg + ctx.measureText(readout).width <= root.width - rightPad - root.marginLeft)
+          ctx.fillText(readout, root.width - rightPad, Style.space(19))
       }
     }
   }
 
   Rectangle {
     id: stepPill
-    visible: root.enabled
+    visible: root.editable
     z: 15
     anchors.top: parent.top
     anchors.topMargin: Style.space(6)
@@ -288,9 +305,9 @@ Item {
   MouseArea {
     anchors.fill: parent
     hoverEnabled: true
-    enabled: root.visible
-    preventStealing: root.enabled && (root.point >= 0 || root.hoveredPoint >= 0)
-    cursorShape: !root.enabled ? (root.hoveredPoint >= 0 ? Qt.PointingHandCursor : Qt.ArrowCursor)
+    acceptedButtons: root.editable ? Qt.LeftButton : Qt.NoButton
+    preventStealing: root.editable && (root.dragging || root.hoveredPoint >= 0)
+    cursorShape: !root.editable ? Qt.ArrowCursor
       : root.point >= 0 ? Qt.ClosedHandCursor
       : root.hoveredPoint >= 0 ? Qt.OpenHandCursor : Qt.ArrowCursor
 
@@ -307,13 +324,10 @@ Item {
     }
 
     onPressed: function(event) {
-      if (!root.enabled) { event.accepted = false; return }
       const nearest = findNearest(event.x, event.y)
       if (nearest < 0) { event.accepted = false; return }
       event.accepted = true
       root.point = nearest
-      root.dragCurve = root.curve.slice()
-      root.draggingChangedByUser(true)
     }
     onPositionChanged: function(event) {
       if (root.point >= 0) root.updatePoint(event.x, event.y)
@@ -321,15 +335,11 @@ Item {
     }
     onExited: root.hoveredPoint = -1
     onReleased: {
-      if (root.dragCurve !== null) root.changed(root.dragCurve)
-      root.dragCurve = null
-      root.point = -1
-      root.draggingChangedByUser(false)
+      const next = root.dragCurve
+      root.cancelDrag()
+      if (root.editable && next && next.some((value, i) => value !== root.curve[i]))
+        root.changed(next)
     }
-    onCanceled: {
-      root.dragCurve = null
-      root.point = -1
-      root.draggingChangedByUser(false)
-    }
+    onCanceled: root.cancelDrag()
   }
 }

@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "ModeUi.js" as ModeUi
 
 Column {
   id: root
@@ -29,6 +30,7 @@ Column {
   }
   readonly property bool hasMode: detail?.id === selectedMode
   readonly property bool editable: hasMode && !builtin && !busy && writable
+  readonly property bool canSubmit: editable && dirty && !!draft.name?.trim()
 
   signal selectMode(int mode)
   signal command(var args, bool privileged)
@@ -46,9 +48,6 @@ Column {
     while (host && typeof host.clearHint !== "function") host = host.parent
     if (host) host.clearHint(owner)
   }
-  function baseName(base) {
-    return ["Balanced", "Turbo", "Silent"][base ?? 0] ?? "Balanced"
-  }
   function effectiveBoost(m) {
     if (m?.cpu_boost) return m.cpu_boost
     if (root.builtin) {
@@ -62,18 +61,6 @@ Column {
     if (m?.cpu_governor) return m.cpu_governor
     if (root.builtin && (root.hardware.governors ?? []).includes("powersave")) return "powersave"
     return "default"
-  }
-  function modeHint(m) {
-    if (!m) return t("hintPerformanceModes")
-    if (m.id === 3) return t("hintModeExtraSilent")
-    if (m.id === 2) return t("hintModeSilent")
-    if (m.id === 0) return t("hintModeBalanced")
-    if (m.id === 1) return t("hintModeTurbo")
-    return t("hintModeCustom").arg(baseName(m.base))
-  }
-  function modeIcon(m) {
-    if (m?.icon) return m.icon
-    return ["󰾅", "", "󰌪"][m?.base ?? 0] ?? "󰓅"
   }
   readonly property var iconChoices: ["󰌪", "󰾅", "", "󰓅", "󰈸", "󰖔", "󰊗", "󰣆", "󰒋", "󰚥"]
 
@@ -106,6 +93,24 @@ Column {
     if (name !== "nv_temp_target" && root.mode.power_apply !== true) {
       root.stage("power_apply", true)
     }
+  }
+
+  function togglePowerLimits() {
+    if (!editable) return
+    if (mode.power_apply) {
+      stage("power_apply", false)
+      return
+    }
+    // Only the explicit switch opts into all the wattage values shown in the
+    // editor. The GPU temperature target is an independent setting.
+    const ppt = Object.assign({}, mode.ppt)
+    const nv = Object.assign({}, mode.nv)
+    for (const [name, limit] of Object.entries(attrs)) {
+      if (name === "nv_temp_target") continue
+      const values = name.startsWith("nv_") ? nv : ppt
+      values[name] = bounded(values[name] ?? limit.current, limit)
+    }
+    draft = Object.assign({}, mode, { power_apply: true, ppt, nv })
   }
 
   function stageCurve(fan, value) {
@@ -149,17 +154,10 @@ Column {
   }
 
   function submit() {
-    if (!root.dirty || !root.editable) return
-    const next = Object.assign({}, root.draft, {
-      ppt: ({}),
-      ppt_battery: ({}),
-      nv: ({})
-    })
-    for (const attr of Object.keys(root.attrs)) {
-      const group = attr.startsWith("nv_") ? "nv" : "ppt"
-      const limit = root.attrs[attr]
-      next[group][attr] = root.bounded(root.draft[group]?.[attr] ?? limit.current, limit)
-    }
+    if (!root.canSubmit) return
+    // stagePower copies the edited map. Untouched limits, including battery
+    // overrides, must stay as saved even if the live firmware values differ.
+    const next = Object.assign({}, root.draft)
     if (next.cpu_temp != null) {
       next.cpu_temp = next.cpu_temp === 96 ? null
         : root.bounded(next.cpu_temp, { min: root.safety.cpu_temp_min, max: root.safety.cpu_temp_max })
@@ -202,6 +200,8 @@ Column {
           }
           Text {
             anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, root.width * 0.35)
+            elide: Text.ElideRight
             text: parent.parent.activeModeObj?.name ?? ""
             textFormat: Text.PlainText
             color: Commons.Color.accent
@@ -213,60 +213,17 @@ Column {
       }
     ]
 
-    GridLayout {
+    ModeGrid {
       width: parent.width
-      columns: {
-        const count = (root.catalog?.modes ?? []).length
-        if (root.iconOnlyModes) return Math.min(5, Math.max(1, count))
-        return count === 4 ? 2 : Math.min(3, Math.max(1, count))
-      }
-      columnSpacing: Style.spacing.xs
-      rowSpacing: Style.spacing.xs
-      Repeater {
-        model: root.catalog?.modes ?? []
-        delegate: Button {
-          id: edModeBtn
-          required property var modelData
-          readonly property bool isRunning: modelData.id === root.catalog?.mode
-          Layout.fillWidth: true
-          Layout.preferredWidth: 1
-          implicitHeight: Style.space(30)
-          fontSize: root.iconOnlyModes ? Style.font.body : Style.font.bodySmall
-          text: root.iconOnlyModes ? root.modeIcon(modelData) : (root.modeIcon(modelData) + "  " + modelData.name)
-          selected: modelData.id === root.selectedMode
-          bordered: true
-          focusable: true
-          enabled: !root.busy
-          onClicked: root.selectMode(modelData.id)
-
-          Rectangle {
-            visible: edModeBtn.isRunning
-            anchors.fill: parent
-            radius: Style.cornerRadius
-            color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, edModeBtn.selected ? 0.14 : 0.10)
-            border.width: 1
-            border.color: Commons.Color.accent
-          }
-          Rectangle {
-            visible: edModeBtn.isRunning
-            width: Style.space(6)
-            height: Style.space(6)
-            radius: width / 2
-            color: Commons.Color.accent
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.topMargin: Style.space(4)
-            anchors.rightMargin: Style.space(4)
-          }
-
-          HoverHandler {
-            onHoveredChanged: {
-              if (hovered) root.showHint(modelData.name, root.modeHint(modelData), edModeBtn)
-              else root.hideHint(edModeBtn)
-            }
-          }
-        }
-      }
+      modes: root.catalog?.modes ?? []
+      strings: root.strings
+      activeId: root.catalog?.mode ?? -1
+      selectedId: root.selectedMode
+      iconsOnly: root.iconOnlyModes
+      enabled: !root.busy && !root.dirty
+      onChosen: mode => root.selectMode(mode.id)
+      onShowHint: (title, body, owner) => root.showHint(title, body, owner)
+      onHideHint: owner => root.hideHint(owner)
     }
 
     Text {
@@ -318,23 +275,26 @@ Column {
         placeholderText: root.t("modeName")
         maximumLength: 40
         enabled: root.editable
-        onTextEdited: if (text.trim() !== "") root.stage("name", text.trim())
+        onTextEdited: root.stage("name", text.trim())
       }
       PanelActionButton {
         iconText: "󰆴"
         tooltipText: root.t("deleteMode")
         bordered: true
         focusable: true
-        enabled: root.editable
+        enabled: root.editable && !root.dirty
         onClicked: root.command(["mode-remove", root.selectedMode], true)
       }
     }
 
-    RowLayout {
+    GridLayout {
       id: iconPickerRow
       width: parent.width
       visible: root.hasMode && !root.builtin
-      spacing: Style.spacing.xs
+      columns: width >= Style.space(334) ? 10 : 5
+      uniformCellWidths: true
+      columnSpacing: Style.spacing.sm
+      rowSpacing: Style.spacing.sm
 
       HoverHandler {
         onHoveredChanged: {
@@ -345,35 +305,27 @@ Column {
 
       Repeater {
         model: root.iconChoices
-        delegate: Rectangle {
+        delegate: Button {
+          id: choice
           required property string modelData
-          readonly property bool active: (root.mode.icon ?? root.modeIcon(root.mode)) === modelData
+          selected: ModeUi.icon(root.mode) === modelData
           Layout.fillWidth: true
           Layout.preferredWidth: 1
-          implicitHeight: Style.space(26)
-          radius: Style.cornerRadius
-          color: active
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-            : (icMouse.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08) : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04))
-          border.width: 1
-          border.color: active ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+          implicitHeight: Style.space(30)
+          enabled: root.editable
+          bordered: true
+          focusable: true
+          Accessible.role: Accessible.Button
+          Accessible.name: modelData
+          onClicked: root.stage("icon", modelData)
 
-          Text {
-            anchors.centerIn: parent
-            text: modelData
-            textFormat: Text.PlainText
-            color: active ? Commons.Color.accent : Commons.Color.popups.text
-            opacity: active ? 1.0 : 0.78
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-          }
-          MouseArea {
-            id: icMouse
+          OpticalGlyph {
             anchors.fill: parent
-            hoverEnabled: true
-            enabled: root.editable
-            cursorShape: root.editable ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: root.stage("icon", modelData)
+            text: choice.modelData
+            fontSize: Style.font.icon
+            paintedSize: Style.space(14)
+            color: choice.selected ? Commons.Color.accent : Commons.Color.popups.text
+            opacity: choice.selected ? 1 : 0.8
           }
         }
       }
@@ -415,7 +367,7 @@ Column {
         Text {
           id: baseBadgeText
           anchors.centerIn: parent
-          text: root.baseName(root.mode.base)
+          text: ModeUi.baseName(root.mode.base)
           textFormat: Text.PlainText
           color: Commons.Color.accent
           font.family: Style.font.family
@@ -442,7 +394,7 @@ Column {
         enabled: root.editable
         opacity: enabled ? 1 : 0.45
         foreground: Commons.Color.popups.text
-        trackHeight: 18
+        trackHeight: Style.space(16)
         onToggled: if (root.editable) root.stage("fans_apply", !root.mode.fans_apply)
         HoverHandler {
           onHoveredChanged: {
@@ -507,7 +459,7 @@ Column {
         safety: root.safety
         lineColor: modelData === "cpu" ? Commons.Color.accent
           : modelData === "gpu" ? Commons.Color.popups.text : Commons.Color.urgent
-        enabled: root.editable
+        editable: root.editable
         onDraggingChangedByUser: active => root.draggingCurve = active
         onChanged: curve => root.stageCurve(modelData, curve)
       }
@@ -558,7 +510,7 @@ Column {
       width: parent.width
       spacing: Style.spacing.sm
 
-      Dropdown {
+      BoundDropdown {
         id: boostDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -567,7 +519,7 @@ Column {
         label: root.t("cpuBoost")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.effectiveBoost(root.mode)
+        modelValue: root.effectiveBoost(root.mode)
         options: [
           { value: "default", label: root.t("choiceDefault") },
           { value: "disabled", label: root.t("off") },
@@ -585,7 +537,7 @@ Column {
         }
       }
 
-      Dropdown {
+      BoundDropdown {
         id: govDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -594,7 +546,7 @@ Column {
         label: root.t("cpuGovernor")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.effectiveGovernor(root.mode)
+        modelValue: root.effectiveGovernor(root.mode)
         options: [
           { value: "default", label: root.t("choiceDefault") },
           { value: "powersave", label: root.t("govPowersave") },
@@ -610,7 +562,7 @@ Column {
       }
     }
 
-    Dropdown {
+    BoundDropdown {
       id: aspmDrop
       width: parent.width
       rowHeight: Style.space(28)
@@ -618,7 +570,7 @@ Column {
       label: root.t("pcieAspm")
       enabled: root.editable
       opacity: enabled ? 1 : 0.55
-      value: root.mode.pcie_aspm ?? "default"
+      modelValue: root.mode.pcie_aspm ?? "default"
       options: [
         { value: "default", label: root.t("choiceDefault") },
         { value: "performance", label: root.t("govPerformance") },
@@ -728,8 +680,8 @@ Column {
         enabled: root.editable
         opacity: enabled ? 1 : 0.45
         foreground: Commons.Color.popups.text
-        trackHeight: 18
-        onToggled: if (root.editable) root.stage("power_apply", !root.mode.power_apply)
+        trackHeight: Style.space(16)
+        onToggled: root.togglePowerLimits()
         HoverHandler {
           onHoveredChanged: {
             if (hovered) root.showHint(root.t("applyPowerLimits"), root.t("hintApplyPowerLimits"), powerApplyToggle)
@@ -760,7 +712,7 @@ Column {
         hasCurrent: root.mode.power_apply === true
         unsetLabel: {
           const lim = root.limits(modelData[0])
-          return lim ? ("~" + Commons.I18n.formatNumber(lim.current, 0) + " W · BIOS") : ("BIOS · " + root.baseName(root.mode.base))
+          return lim ? ("~" + Commons.I18n.formatNumber(lim.current, 0) + " W · BIOS") : ("BIOS · " + ModeUi.baseName(root.mode.base))
         }
         limits: root.limits(modelData[0])
         writable: root.editable
@@ -818,7 +770,7 @@ Column {
       width: parent.width
       spacing: Style.spacing.xs
 
-      Dropdown {
+      BoundDropdown {
         id: modeGpuDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -827,7 +779,7 @@ Column {
         label: root.t("gpuMode")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.mode.gpu_mode ?? ""
+        modelValue: root.mode.gpu_mode ?? ""
         options: [
           { value: "", label: root.t("keepCurrent") },
           { value: "eco", label: "Eco" },
@@ -844,7 +796,7 @@ Column {
         }
       }
 
-      Dropdown {
+      BoundDropdown {
         id: modeDisplayDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -853,7 +805,7 @@ Column {
         label: root.t("display")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.mode.display_refresh ?? ""
+        modelValue: root.mode.display_refresh ?? ""
         options: [
           { value: "", label: root.t("keepCurrent") },
           { value: "low", label: root.t("lowHz") },
@@ -869,7 +821,7 @@ Column {
         }
       }
 
-      Dropdown {
+      BoundDropdown {
         id: modeOverdriveDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -878,7 +830,7 @@ Column {
         label: "Overdrive"
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.mode.display_overdrive === true ? "on" : root.mode.display_overdrive === false ? "off" : ""
+        modelValue: root.mode.display_overdrive === true ? "on" : root.mode.display_overdrive === false ? "off" : ""
         options: [
           { value: "", label: root.t("keepCurrent") },
           { value: "on", label: root.t("onLabel") },
@@ -899,7 +851,7 @@ Column {
       width: parent.width
       spacing: Style.spacing.xs
 
-      Dropdown {
+      BoundDropdown {
         id: modeAbmDrop
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -908,7 +860,7 @@ Column {
         label: root.t("adaptiveBacklight")
         enabled: root.editable
         opacity: enabled ? 1 : 0.55
-        value: root.mode.display_abm != null ? String(root.mode.display_abm) : ""
+        modelValue: root.mode.display_abm != null ? String(root.mode.display_abm) : ""
         options: [
           { value: "", label: root.t("keepCurrent") },
           { value: "0", label: root.t("off") },
