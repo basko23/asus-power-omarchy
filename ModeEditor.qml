@@ -378,6 +378,52 @@ Column {
         }
       }
     }
+
+    RowLayout {
+      width: parent.width
+      visible: root.hasMode && !root.builtin
+      spacing: Style.spacing.sm
+
+      Row {
+        Layout.fillWidth: true
+        spacing: Style.spacing.xs
+
+        Text {
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.t("baseBiosProfile")
+          textFormat: Text.PlainText
+          color: Commons.Color.popups.text
+          opacity: 0.85
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+        }
+        InfoHint {
+          anchors.verticalCenter: parent.verticalCenter
+          title: root.t("baseBiosProfile")
+          hint: root.t("hintBaseBiosProfile")
+        }
+      }
+
+      Rectangle {
+        implicitWidth: baseBadgeText.implicitWidth + Style.space(14)
+        implicitHeight: Style.space(24)
+        radius: Style.cornerRadius
+        color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.14)
+        border.width: 1
+        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.38)
+
+        Text {
+          id: baseBadgeText
+          anchors.centerIn: parent
+          text: root.baseName(root.mode.base)
+          textFormat: Text.PlainText
+          color: Commons.Color.accent
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+      }
+    }
   }
 
   // ===================== FANS CARD =====================

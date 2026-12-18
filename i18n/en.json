@@ -175,7 +175,7 @@
   "hintOverdrive": "Reduces LCD pixel response time (~3 ms) to minimize motion blur and ghosting in fast-paced games. Slight increase in panel power draw.",
   "hintKeyboardBrightness": "Adjusts the 4-level ASUS keyboard backlight brightness (Off, Low, Medium, High) via the kernel LED interface.",
   "hintBatteryCharge": "Caps maximum battery charge (40–100%). Keeping the limit at 60–80% when mostly plugged in significantly reduces lithium-ion battery wear. Use 'Charge once to 100%' before traveling.",
-  "hintFanControl": "Custom 8-point temperature-to-speed curves for CPU and GPU fans. Drag any control point to adjust; safety floors prevent overheating. Toggle the switch to enable custom curves, or click reset to load the firmware factory curve.",
+  "hintFanControl": "Custom 8-point temperature-to-speed curves for CPU and GPU fans. Drag any control point to adjust. Thermal safeguard: if a custom curve peaks below 100%, the daemon forces 100% cooling at critical temperature (default 97 °C CPU / 87 °C GPU, releasing at 94 °C / 78 °C); if the daemon is stopped, 100% is enforced at 95 °C. Toggle the switch to enable custom curves, or click reset to load the firmware factory curve.",
   "hintAutoPowerModes": "Automatically activates different performance modes when plugging in AC power or switching to battery, and restores them after sleep/resume.",
   "hintCpuTuning": "Per-mode processor behavior:\n\n• CPU Boost — controls Turbo Boost and energy performance preference (EPP). Turning Boost off dramatically lowers heat and fan noise with minimal impact on light tasks.\n• Governor — Powersave favors efficiency; Performance keeps clocks high.",
   "hintThermalTarget": "Maintains a maximum CPU temperature ceiling (75–95 °C). Uses the AMD Ryzen SMU hardware ceiling if loaded, or dynamically steps down CPU power (SPL) and EPP when the CPU approaches the target.",
@@ -238,7 +238,7 @@
   "hintModeGpu": "Automatically switches the graphics mode (Eco, Standard, Optimized, Smart) whenever this custom performance mode is activated.",
   "hintModeDisplay": "Automatically sets the internal laptop display refresh rate (60 Hz, max Hz, or automatic by power source) when this mode is activated.",
   "hintModeOverdrive": "Enables or disables ASUS Panel Overdrive (faster pixel response time for gaming; disabling saves a tiny amount of panel power).",
-  "hintApplyCustomFans": "When enabled, applies your custom 8-point fan curves below instead of the ASUS firmware fan curves.",
+  "hintApplyCustomFans": "When enabled, applies your custom 8-point fan curves below instead of the ASUS firmware fan curves (protected by the high-temperature safeguard).",
   "hintApplyPowerLimits": "When enabled, enforces custom CPU/GPU PPT wattage limits and optional RTX clock ceiling for this mode.",
   "hintPptSource": "Switch between editing power limits applied while plugged in (AC) and while running on battery.",
   "hintModeIcon": "Pick a Nerd Font icon shown for this mode in the panel and in the top bar button.",
@@ -265,5 +265,7 @@
   "powerDisplay": "Built-in display",
   "powerKbd": "Keyboard backlight",
   "powerUsb": "Active USB",
-  "fanPresetLabel": "Preset:"
+  "fanPresetLabel": "Preset:",
+  "baseBiosProfile": "Base BIOS profile",
+  "hintBaseBiosProfile": "This custom mode inherits its underlying ASUS ACPI platform_profile (Silent, Balanced, or Turbo). It determines the firmware fan curve when custom fan curves are disabled, the stock CPU/GPU power limits when custom limits are disabled, and the firmware thermal ceiling."
 }
