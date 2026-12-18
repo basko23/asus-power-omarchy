@@ -949,7 +949,31 @@ fn check_update() -> Result<serde_json::Value> {
 }
 
 fn update_plugin() -> Result<()> {
-    let url = "https://github.com/basko23/asus-power-omarchy";
+    let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
+    let plugin_installer = env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|h| h.join(".config/omarchy/plugins/io.github.basko23.asus-power/install.sh"));
+    if Path::new(launcher).is_file()
+        && plugin_installer
+            .as_deref()
+            .is_some_and(|p| p.is_file())
+    {
+        let path_env = match env::var("PATH") {
+            Ok(existing) if existing.split(':').any(|p| p == "/usr/share/omarchy/bin") => existing,
+            Ok(existing) if !existing.is_empty() => format!("/usr/share/omarchy/bin:{existing}"),
+            _ => "/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin".to_owned(),
+        };
+        Command::new(launcher)
+            .env("PATH", path_env)
+            .arg(plugin_update_command())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let url = "https://github.com/basko23/asus-power-omarchy/releases/latest";
     if Path::new("/usr/bin/xdg-open").is_file() {
         Command::new("/usr/bin/xdg-open")
             .arg(url)
@@ -962,6 +986,10 @@ fn update_plugin() -> Result<()> {
     } else {
         Err(format!("Open {url} to view update instructions."))
     }
+}
+
+fn plugin_update_command() -> &'static str {
+    "~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh install"
 }
 
 fn cardwire_install_command(helper: &str, has_root_helper: bool, already_installed: bool) -> String {
@@ -1159,6 +1187,14 @@ mod tests {
 
         let already = cardwire_install_command("/usr/bin/yay", true, true);
         assert!(!already.contains("record-dep"));
+    }
+
+    #[test]
+    fn plugin_update_command_uses_marketplace_snapshot_installer() {
+        assert_eq!(
+            plugin_update_command(),
+            "~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh install"
+        );
     }
 
     #[test]
