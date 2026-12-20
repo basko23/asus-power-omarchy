@@ -209,6 +209,7 @@
   "hintMissingDeps": "Устанавливает опциональные системные пакеты ASUS, если их ещё нет: asusctl (лимит заряда и Aura), Cardwire (рекомендуемый движок гибридной графики и Smart-режим из AUR) или supergfxctl.",
   "gpuStatusOff": "Видеокарта отключена (Eco)",
   "gpuStatusSleeping": "Видеокарта спит (D3cold)",
+  "gpuStatusIdling": "Видеокарта засыпает (D3cold…)",
   "gpuNoReadings": "Нет показаний GPU",
   "igpuSleepLabel": "Сон RTX в Standard (iGPU для Hyprland)",
   "igpuRelogin": "Сохранено. Перезайдите в сессию (Log out → Log in) или перезагрузите ПК, чтобы Hyprland применил AQ_DRM_DEVICES.",

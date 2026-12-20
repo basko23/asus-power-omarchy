@@ -70,6 +70,7 @@ struct Status {
     short: Option<Limit>,
     ryzenadj: bool,
     gpu_available: bool,
+    gpu_idling: bool,
     gpu_live: Option<Gpu>,
     privileged_helper: bool,
     helper_outdated: bool,
@@ -707,12 +708,12 @@ fn status() -> Status {
     let gpu_state = gpu_modes::status();
     let gpu_active = gpu_state["runtime"].as_str() == Some("active");
     let cooldown_file = gpu_cooldown_path();
-    let gpu_live = if gpu_active {
+    let (gpu_live, gpu_idling) = if gpu_active {
         let now = now_epoch_secs();
         let has_client = has_active_nvidia_client();
         let until = read::<u64>(&cooldown_file);
         if in_gpu_d3_cooldown(now, until, has_client) {
-            None
+            (None, true)
         } else {
             let live = gpu().ok();
             // If the GPU is idle (0% util and no active /dev/nvidia* client), back off
@@ -727,11 +728,11 @@ fn status() -> Status {
             } else {
                 let _ = fs::remove_file(&cooldown_file);
             }
-            live
+            (live, false)
         }
     } else {
         let _ = fs::remove_file(&cooldown_file);
-        None
+        (None, false)
     };
     let total_w = total_power_w(gpu_live.as_ref());
     let breakdown = power_breakdown(total_w, gpu_live.as_ref(), gpu_active);
@@ -757,6 +758,7 @@ fn status() -> Status {
         ryzenadj: ryzenadj_path().is_some(),
         gpu_available: Path::new(NVIDIA).is_file()
             && Path::new("/proc/driver/nvidia/gpus").is_dir(),
+        gpu_idling,
         gpu_live,
         laptop: laptop::status(),
         saved_profile: profiles::has_current(),

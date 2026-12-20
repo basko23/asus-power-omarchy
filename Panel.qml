@@ -106,7 +106,8 @@ Panel {
   readonly property string activeGpuMode: hardwareState.gpu_state?.target ?? hardwareState.gpu_state?.mode ?? ""
   readonly property bool gpuOff: hardwareState.gpu_state?.runtime == null && hardwareState.gpu_state?.mode === "eco"
   readonly property bool gpuSleeping: hardwareState.gpu_state?.runtime === "suspended"
-  readonly property string gpuIdleReading: gpuSleeping || gpuOff ? "0 W" : "—"
+  readonly property bool gpuIdling: hardwareState.gpu_state?.runtime === "active" && hardwareState.gpu_idling === true
+  readonly property string gpuIdleReading: gpuSleeping || gpuOff || gpuIdling ? "0 W" : "—"
 
   Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
   function t(key) { return tr.t(key) }
@@ -138,7 +139,7 @@ Panel {
     if (rt === "active" && pb.dgpu_w != null) {
       lines.push("• " + root.t("powerDgpu") + ": " + root.reading(pb.dgpu_w, 1) + " W")
     } else {
-      const stateTag = gpuSleeping ? " (D3)" : gpuOff ? " (Eco)" : ""
+      const stateTag = gpuSleeping ? " (D3)" : gpuIdling ? " (D3…)" : gpuOff ? " (Eco)" : ""
       lines.push("• " + root.t("powerDgpu") + ": " + gpuIdleReading + stateTag)
     }
     if (pb.other_w != null) {
@@ -950,7 +951,7 @@ Panel {
                   label: "GPU"
                   tone: {
                     const rt = root.hardwareState.gpu_state?.runtime
-                    if (rt !== "active") return Commons.Color.muted
+                    if (rt !== "active" || root.gpuIdling) return Commons.Color.muted
                     if ((root.hardwareState.gpu_live?.temperature ?? 0) >= 80) return Commons.Color.urgent
                     if ((root.hardwareState.gpu_live?.temperature ?? 0) >= 70) return Commons.Color.warning
                     return Commons.Color.accent
@@ -960,6 +961,7 @@ Panel {
                     const live = root.hardwareState.gpu_live
                     if (rt === "active" && live?.utilization != null) return root.reading(live.utilization) + "%"
                     if (root.gpuSleeping) return "D3"
+                    if (root.gpuIdling) return "D3…"
                     return root.gpuOff ? "Eco" : ""
                   }
                   value: {
@@ -1137,7 +1139,7 @@ Panel {
                       width: Style.space(7)
                       height: Style.space(7)
                       radius: width / 2
-                      color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
+                      color: root.hardwareState.gpu_state?.runtime === "active" && !root.gpuIdling ? Commons.Color.warning : Commons.Color.accent
                     }
 
                     Text {
@@ -1155,13 +1157,14 @@ Panel {
                           return (live.name ?? "NVIDIA GPU").replace(/^NVIDIA GeForce /i, "")
                         }
                         if (root.gpuSleeping) return root.t("gpuStatusSleeping")
+                        if (root.gpuIdling) return root.t("gpuStatusIdling")
                         return root.gpuOff ? root.t("gpuStatusOff") : root.t("gpuNoReadings")
                       }
                     }
 
                     Text {
                       textFormat: Text.PlainText
-                      color: root.hardwareState.gpu_state?.runtime === "active" ? Commons.Color.warning : Commons.Color.accent
+                      color: root.hardwareState.gpu_state?.runtime === "active" && !root.gpuIdling ? Commons.Color.warning : Commons.Color.accent
                       font.family: Style.font.family
                       font.pixelSize: Style.font.caption
                       font.bold: true
