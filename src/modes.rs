@@ -16,6 +16,7 @@ const STATE: &str = "/var/lib/asus-power-omarchy/modes.json";
 const BASELINE: &str = "/var/lib/asus-power-omarchy/baseline.json";
 const FACTORY_CACHE: &str = "/var/lib/asus-power-omarchy/factory-curves.json";
 const GPU_CLOCK_LOCK: &str = "/var/lib/asus-power-omarchy/gpu-clock.lock";
+const SAFEGUARD_STATE: &str = "/var/lib/asus-power-omarchy/safeguard.json";
 const BALANCED: u8 = 0;
 const TURBO: u8 = 1;
 const SILENT: u8 = 2;
@@ -852,43 +853,105 @@ fn needs_fan_safeguard(mode: &Mode) -> bool {
         .any(|curve| curve[15] < 100)
 }
 
-fn apply_full_cooling_override() -> Result<()> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+struct SafeguardRecord {
+    cpu_triggered: bool,
+    gpu_triggered: bool,
+}
+
+fn load_safeguard_record() -> Option<SafeguardRecord> {
+    fs::read(SAFEGUARD_STATE)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<SafeguardRecord>(&data).ok())
+        .filter(|rec| rec.cpu_triggered || rec.gpu_triggered)
+}
+
+fn save_safeguard_record(record: SafeguardRecord) {
+    if let Ok(bytes) = serde_json::to_vec(&record) {
+        let _ = integration::atomic(Path::new(SAFEGUARD_STATE), &bytes);
+    }
+}
+
+fn clear_safeguard_record() {
+    let _ = fs::remove_file(SAFEGUARD_STATE);
+}
+
+fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> Result<()> {
     const MAX_CURVE: Curve = [
         20, 30, 40, 50, 60, 70, 80, 95, 100, 100, 100, 100, 100, 100, 100, 100,
     ];
-    let mut applied_any = false;
-    let mut last_error = None;
-    if let Some(hwmon) = fan_hwmon() {
-        let curves = FANS.map(|fan| {
-            let idx = FANS.iter().position(|&f| f == fan)? + 1;
-            hwmon
-                .join(format!("pwm{idx}_enable"))
-                .exists()
-                .then_some(MAX_CURVE)
-        });
-        if curves.iter().any(Option::is_some) {
-            match write_fans(curves) {
-                Ok(()) => applied_any = true,
-                Err(error) => last_error = Some(error),
+    let mut confirmed_channels = 0usize;
+    let mut failures = Vec::new();
+
+    if let Some(hwmon) = fan_dir {
+        let mut present = Vec::new();
+        for idx in 1..=3 {
+            if hwmon.join(format!("pwm{idx}_enable")).exists() {
+                present.push(idx);
+            }
+        }
+        // Two-phase write across all present curve channels: write 100% points
+        // while firmware control (2) is set, then enable (1) and confirm readback.
+        let mut points_ok = [false; 3];
+        for &idx in &present {
+            match write_fan_points(hwmon, idx, MAX_CURVE, false) {
+                Ok(()) => points_ok[idx - 1] = true,
+                Err(error) => failures.push(format!("fan_hwmon pwm{idx} curve: {error}")),
+            }
+        }
+        for &idx in &present {
+            if !points_ok[idx - 1] {
+                continue;
+            }
+            let enable = hwmon.join(format!("pwm{idx}_enable"));
+            let top_pwm = hwmon.join(format!("pwm{idx}_auto_point8_pwm"));
+            match write_value(&enable, 1) {
+                Ok(()) => {
+                    if read::<u32>(&enable) == Some(1) && read::<u32>(&top_pwm) == Some(255) {
+                        confirmed_channels += 1;
+                    } else {
+                        failures.push(format!(
+                            "fan_hwmon pwm{idx} did not confirm enable=1 and point8_pwm=255"
+                        ));
+                    }
+                }
+                Err(error) => failures.push(format!("fan_hwmon pwm{idx}_enable: {error}")),
             }
         }
     }
-    if let Some(direct) = asus_hwmon() {
+
+    if let Some(direct) = direct_dir {
         for idx in 1..=3 {
             let enable = direct.join(format!("pwm{idx}_enable"));
-            if enable.exists() {
-                match write_value(&enable, 0) {
-                    Ok(()) => applied_any = true,
-                    Err(error) => last_error = Some(error),
+            if !enable.exists() {
+                continue;
+            }
+            match write_value(&enable, 0) {
+                Ok(()) => {
+                    if read::<u32>(&enable) == Some(0) {
+                        confirmed_channels += 1;
+                    } else {
+                        failures.push(format!("asus_hwmon pwm{idx}_enable did not confirm 0"));
+                    }
                 }
+                Err(error) => failures.push(format!("asus_hwmon pwm{idx}_enable: {error}")),
             }
         }
     }
-    if applied_any {
-        Ok(())
+
+    if !failures.is_empty() {
+        Err(failures.join("; "))
+    } else if confirmed_channels == 0 {
+        Err("No controllable fan interface available.".into())
     } else {
-        Err(last_error.unwrap_or_else(|| "No controllable fan interface available.".into()))
+        Ok(())
     }
+}
+
+fn apply_full_cooling_override() -> Result<()> {
+    let fan = fan_hwmon();
+    let direct = asus_hwmon();
+    apply_full_cooling_in(fan.as_deref(), direct.as_deref())
 }
 
 fn clear_direct_fan_override() -> Result<()> {
@@ -927,6 +990,7 @@ enum SafeguardAction {
 #[derive(Default)]
 struct FanSafeguard {
     engaged: bool,
+    override_pending: bool,
     cpu_triggered: bool,
     gpu_triggered: bool,
     hot_since: Option<std::time::Instant>,
@@ -935,16 +999,51 @@ struct FanSafeguard {
 }
 
 impl FanSafeguard {
+    fn from_persisted() -> Self {
+        let mut sg = Self::default();
+        if let Some(rec) = load_safeguard_record() {
+            sg.override_pending = true;
+            sg.cpu_triggered = rec.cpu_triggered;
+            sg.gpu_triggered = rec.gpu_triggered;
+        }
+        sg
+    }
+
+    fn is_active(&self) -> bool {
+        self.engaged || self.override_pending
+    }
+
+    fn record(&self) -> SafeguardRecord {
+        SafeguardRecord {
+            cpu_triggered: self.cpu_triggered,
+            gpu_triggered: self.gpu_triggered,
+        }
+    }
+
     fn reset(&mut self) {
         self.engaged = false;
+        self.override_pending = false;
         self.cpu_triggered = false;
         self.gpu_triggered = false;
         self.hot_since = None;
         self.cool_since = None;
     }
 
+    /// Marks an active override as needing hardware re-confirmation (for
+    /// example after a power/profile/resume transition or partial write
+    /// failure) while preserving which sensors must report cool before release.
+    fn require_reconfirm(&mut self) {
+        if self.is_active() {
+            self.engaged = false;
+            self.override_pending = true;
+            self.hot_since = None;
+            self.cool_since = None;
+        }
+    }
+
     fn confirm_engaged(&mut self, cpu_hot: bool, gpu_hot: bool) {
         self.engaged = true;
+        self.override_pending = false;
         self.cpu_triggered |= cpu_hot;
         self.gpu_triggered |= gpu_hot;
         self.hot_since = None;
@@ -965,12 +1064,21 @@ impl FanSafeguard {
         let cpu_hot = cpu_temp.is_some_and(|t| t >= f64::from(thresholds.cpu_trigger));
         let gpu_hot = gpu_temp.is_some_and(|t| t >= f64::from(thresholds.gpu_trigger));
         let hot = cpu_hot || gpu_hot;
+        if self.override_pending {
+            self.cpu_triggered |= cpu_hot;
+            self.gpu_triggered |= gpu_hot;
+            self.cool_since = None;
+            return SafeguardAction::Engage {
+                cpu_hot: self.cpu_triggered,
+                gpu_hot: self.gpu_triggered,
+            };
+        }
         if !self.engaged {
             if hot {
                 let since = *self.hot_since.get_or_insert(now);
                 if now.duration_since(since) >= SAFEGUARD_HOLD {
                     // Do not set self.engaged here; wait for confirm_engaged()
-                    // after the hardware override succeeds.
+                    // after every required hardware channel confirms full cooling.
                     return SafeguardAction::Engage { cpu_hot, gpu_hot };
                 }
             } else {
@@ -1012,8 +1120,13 @@ impl FanSafeguard {
     }
 }
 
-pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
-    let _ = clear_direct_fan_override();
+/// Applies `mode` to hardware. When `retain_override` is true, skips writing the
+/// mode's low-duty custom fan curves and re-applies full 100% cooling instead,
+/// returning whether every required cooling channel confirmed the override.
+fn apply_mode(mode: &Mode, switch_platform: bool, retain_override: bool) -> Result<bool> {
+    if !retain_override {
+        let _ = clear_direct_fan_override();
+    }
     if switch_platform && current_base() != mode.base {
         let power_profile = if mode.base == SILENT {
             "power-saver"
@@ -1032,8 +1145,23 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         std::thread::sleep(Duration::from_millis(300));
     }
     cache_firmware_curves(current_base());
-    let fan_curves = mode_fan_curves(mode);
-    write_fans(fan_curves)?;
+    let mut override_confirmed = false;
+    if retain_override {
+        match apply_full_cooling_override() {
+            Ok(()) => override_confirmed = true,
+            Err(error) => {
+                eprintln!(
+                    "ASUS Power safeguard: could not confirm 100% cooling after transition (will retry): {error}"
+                );
+            }
+        }
+    } else {
+        let fan_curves = mode_fan_curves(mode);
+        write_fans(fan_curves)?;
+        if !needs_fan_safeguard(mode) {
+            clear_safeguard_record();
+        }
+    }
     let power = mode.power().collect::<Vec<_>>();
     if !power.is_empty() {
         std::thread::sleep(Duration::from_millis(500));
@@ -1094,7 +1222,12 @@ pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
         let aspm = mode.pcie_aspm.as_deref().unwrap_or("default");
         let _ = fs::write(aspm_path, format!("{aspm}\n"));
     }
-    Ok(())
+    Ok(override_confirmed)
+}
+
+pub(crate) fn apply(mode: &Mode, switch_platform: bool) -> Result<()> {
+    let retain_override = needs_fan_safeguard(mode) && load_safeguard_record().is_some();
+    apply_mode(mode, switch_platform, retain_override).map(|_| ())
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -1286,6 +1419,8 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
     }
 
     // 2. Hand all fans back to ASUS firmware automatic control (pwm_enable = 2)
+    let _ = clear_direct_fan_override();
+    clear_safeguard_record();
     for fan in FANS {
         let _ = write_fan(fan, None);
     }
@@ -1599,7 +1734,7 @@ fn state_stamp() -> Option<(std::time::SystemTime, u64)> {
 fn watch_loop() -> Result<()> {
     let mut observed = None;
     let mut controller: Option<crate::thermal::Controller> = None;
-    let mut fan_safeguard = FanSafeguard::default();
+    let mut fan_safeguard = FanSafeguard::from_persisted();
     let mut applied: Option<(u8, Mode)> = None;
     let mut next_retry = std::time::Instant::now();
     let mut previous_uptime = uptime();
@@ -1653,10 +1788,9 @@ fn watch_loop() -> Result<()> {
         if resumed {
             observed = None;
             last_stamp = None;
-            if fan_safeguard.engaged {
-                let _ = clear_direct_fan_override();
-            }
-            fan_safeguard.reset();
+            // Do not clear an engaged override across resume without cooldown evidence;
+            // require re-confirmation once hardware is restored.
+            fan_safeguard.require_reconfirm();
             if let Some(previous) = controller.take() {
                 previous.restore(false);
             }
@@ -1691,18 +1825,31 @@ fn watch_loop() -> Result<()> {
                     }
                     if observed.is_none_or(|(last_ac, _)| last_ac != ac) && now >= next_retry {
                         let id = db.source(ac);
-                        if fan_safeguard.engaged {
-                            let _ = clear_direct_fan_override();
-                        }
-                        fan_safeguard.reset();
                         if let Some(previous) = controller.take() {
                             previous.restore(true);
                         }
-                        match db
-                            .get(id)
-                            .and_then(|mode| apply(mode, true).map(|()| mode.clone()))
-                        {
-                            Ok(mode) => {
+                        match db.get(id).cloned().and_then(|mode| {
+                            let retain = fan_safeguard.is_active() && needs_fan_safeguard(&mode);
+                            apply_mode(&mode, true, retain).map(|confirmed| (mode, retain, confirmed))
+                        }) {
+                            Ok((mode, retain, confirmed)) => {
+                                if retain {
+                                    if confirmed {
+                                        let rec = fan_safeguard.record();
+                                        fan_safeguard.confirm_engaged(
+                                            rec.cpu_triggered,
+                                            rec.gpu_triggered,
+                                        );
+                                        save_safeguard_record(fan_safeguard.record());
+                                    } else {
+                                        fan_safeguard.require_reconfirm();
+                                    }
+                                } else if fan_safeguard.is_active()
+                                    && clear_direct_fan_override().is_ok()
+                                {
+                                    clear_safeguard_record();
+                                    fan_safeguard.reset();
+                                }
                                 db.mode = id;
                                 save(&db)?;
                                 controller = crate::thermal::Controller::new(&mode, now);
@@ -1717,10 +1864,6 @@ fn watch_loop() -> Result<()> {
                             }
                         }
                     } else if base_changed {
-                        if fan_safeguard.engaged {
-                            let _ = clear_direct_fan_override();
-                        }
-                        fan_safeguard.reset();
                         if let Some(previous) = controller.take() {
                             previous.restore(false);
                         }
@@ -1729,9 +1872,27 @@ fn watch_loop() -> Result<()> {
                         } else {
                             base
                         };
-                        db.select(id, ac)?;
                         let mode = db.get(id)?.clone();
-                        apply(&mode, false)?;
+                        let retain = fan_safeguard.is_active() && needs_fan_safeguard(&mode);
+                        let confirmed = apply_mode(&mode, false, retain)?;
+                        if retain {
+                            if confirmed {
+                                let rec = fan_safeguard.record();
+                                fan_safeguard.confirm_engaged(
+                                    rec.cpu_triggered,
+                                    rec.gpu_triggered,
+                                );
+                                save_safeguard_record(fan_safeguard.record());
+                            } else {
+                                fan_safeguard.require_reconfirm();
+                            }
+                        } else if fan_safeguard.is_active()
+                            && clear_direct_fan_override().is_ok()
+                        {
+                            clear_safeguard_record();
+                            fan_safeguard.reset();
+                        }
+                        db.select(id, ac)?;
                         save(&db)?;
                         controller = crate::thermal::Controller::new(&mode, now);
                         applied = Some((id, mode));
@@ -1742,10 +1903,31 @@ fn watch_loop() -> Result<()> {
                         if applied.as_ref().is_none_or(|(id, previous)| {
                             *id != db.mode || !previous.controls_match(mode)
                         }) {
-                            if fan_safeguard.engaged {
-                                let _ = clear_direct_fan_override();
+                            if fan_safeguard.is_active() && needs_fan_safeguard(mode) {
+                                // Preserve the engaged override across custom-mode reloads
+                                // until valid cooldown readings allow safe release.
+                                match apply_full_cooling_override() {
+                                    Ok(()) => {
+                                        let rec = fan_safeguard.record();
+                                        fan_safeguard.confirm_engaged(
+                                            rec.cpu_triggered,
+                                            rec.gpu_triggered,
+                                        );
+                                        save_safeguard_record(fan_safeguard.record());
+                                    }
+                                    Err(error) => {
+                                        eprintln!(
+                                            "ASUS Power safeguard: could not confirm 100% cooling after mode change (will retry): {error}"
+                                        );
+                                        fan_safeguard.require_reconfirm();
+                                    }
+                                }
+                            } else if fan_safeguard.is_active()
+                                && clear_direct_fan_override().is_ok()
+                            {
+                                clear_safeguard_record();
+                                fan_safeguard.reset();
                             }
-                            fan_safeguard.reset();
                             if let Some(previous) = controller.take() {
                                 previous.restore(
                                     applied.as_ref().is_some_and(|(id, old)| {
@@ -1793,6 +1975,7 @@ fn watch_loop() -> Result<()> {
                             match apply_full_cooling_override() {
                                 Ok(()) => {
                                     fan_safeguard.confirm_engaged(cpu_hot, gpu_hot);
+                                    save_safeguard_record(fan_safeguard.record());
                                     eprintln!(
                                         "ASUS Power safeguard: forcing 100% fan cooling (CPU={cpu_t:?}/{} °C [{}], GPU={gpu_t:?}/{} °C [{}])",
                                         thresholds.cpu_trigger,
@@ -1822,30 +2005,35 @@ fn watch_loop() -> Result<()> {
                                     "ASUS Power safeguard: failed to restore custom fan curves (will retry): {error}"
                                 );
                             } else {
+                                clear_safeguard_record();
                                 fan_safeguard.confirm_released();
                             }
                         }
                     }
                     SafeguardAction::None => {}
                 }
-            } else {
-                if fan_safeguard.engaged
-                    && let Ok(_guard) = lock()
+            } else if fan_safeguard.is_active() {
+                if let Ok(_guard) = lock()
+                    && clear_direct_fan_override().is_ok()
                 {
-                    let _ = clear_direct_fan_override();
+                    clear_safeguard_record();
+                    fan_safeguard.reset();
                 }
+            } else {
                 fan_safeguard.reset();
             }
         }
         let fast_poll = controller.is_some()
+            || fan_safeguard.is_active()
             || applied
                 .as_ref()
                 .is_some_and(|(_, mode)| needs_fan_safeguard(mode));
         crate::daemon::sleep_interruptible(Duration::from_secs(if fast_poll { 2 } else { 3 }));
     }
-    if fan_safeguard.engaged {
+    if fan_safeguard.is_active() {
         let _ = clear_direct_fan_override();
     }
+    clear_safeguard_record();
     if applied
         .as_ref()
         .is_some_and(|(_, mode)| needs_fan_safeguard(mode))
@@ -2174,5 +2362,110 @@ mod tests {
         let fallback = effective_curve(quiet, false);
         assert_eq!(fallback[7], 95);
         assert_eq!(fallback[15], 100);
+    }
+
+    #[test]
+    fn full_cooling_override_requires_every_channel_to_confirm_before_succeeding() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!("asus-power-sg-chan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let fan_dir = base.join("curve");
+        let direct_dir = base.join("direct");
+        fs::create_dir_all(&fan_dir).unwrap();
+        fs::create_dir_all(&direct_dir).unwrap();
+
+        for idx in 1..=2 {
+            fs::write(fan_dir.join(format!("pwm{idx}_enable")), "2\n").unwrap();
+            for p in 1..=8 {
+                fs::write(fan_dir.join(format!("pwm{idx}_auto_point{p}_temp")), "50\n").unwrap();
+                fs::write(fan_dir.join(format!("pwm{idx}_auto_point{p}_pwm")), "0\n").unwrap();
+            }
+            fs::write(direct_dir.join(format!("pwm{idx}_enable")), "2\n").unwrap();
+        }
+
+        // Make one direct channel read-only so other channels succeed while pwm2 fails.
+        let blocked = direct_dir.join("pwm2_enable");
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o444)).unwrap();
+
+        let err = apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir))
+            .expect_err("partial channel failure must not report override as engaged");
+        assert!(err.contains("pwm2_enable"), "unexpected error: {err}");
+        // Working channels still received full cooling while the error forces a retry.
+        assert_eq!(read::<u32>(fan_dir.join("pwm1_enable")), Some(1));
+        assert_eq!(read::<u32>(fan_dir.join("pwm2_enable")), Some(1));
+        assert_eq!(read::<u32>(direct_dir.join("pwm1_enable")), Some(0));
+
+        // Once the failing channel becomes writable, all channels confirm cleanly.
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o644)).unwrap();
+        apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir)).unwrap();
+        assert_eq!(read::<u32>(fan_dir.join("pwm1_auto_point8_pwm")), Some(255));
+        assert_eq!(read::<u32>(fan_dir.join("pwm2_auto_point8_pwm")), Some(255));
+        assert_eq!(read::<u32>(direct_dir.join("pwm2_enable")), Some(0));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn fan_safeguard_retains_override_across_transitions_until_valid_cooldown() {
+        let t0 = std::time::Instant::now();
+        let thresholds = crate::safety::ThermalThresholds::default();
+        let mut sg = FanSafeguard::default();
+
+        // Trigger and confirm engagement on CPU >= 97 C.
+        assert_eq!(sg.evaluate(t0, Some(97.5), None, thresholds), SafeguardAction::None);
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(2), Some(97.5), None, thresholds),
+            SafeguardAction::Engage {
+                cpu_hot: true,
+                gpu_hot: false
+            }
+        );
+        sg.confirm_engaged(true, false);
+        assert!(sg.engaged);
+
+        // Simulate a power/profile/resume transition where full cooling must be re-confirmed.
+        sg.require_reconfirm();
+        assert!(sg.is_active());
+        assert!(!sg.engaged);
+        assert!(sg.override_pending);
+
+        // Even with missing readings or cool temp, pending override immediately retries Engage
+        // instead of clearing back to the custom curve.
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(4), None, None, thresholds),
+            SafeguardAction::Engage {
+                cpu_hot: true,
+                gpu_hot: false
+            }
+        );
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(6), Some(80.0), None, thresholds),
+            SafeguardAction::Engage {
+                cpu_hot: true,
+                gpu_hot: false
+            }
+        );
+
+        // After re-confirmation succeeds, missing CPU reading still retains full cooling.
+        sg.confirm_engaged(true, false);
+        assert!(sg.engaged);
+        assert!(!sg.override_pending);
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(12), None, Some(60.0), thresholds),
+            SafeguardAction::None
+        );
+
+        // Only a valid cool reading from the triggering CPU sensor held for 5s releases.
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(14), Some(90.0), None, thresholds),
+            SafeguardAction::None
+        );
+        assert_eq!(
+            sg.evaluate(t0 + Duration::from_secs(19), Some(89.0), None, thresholds),
+            SafeguardAction::Release
+        );
+        sg.confirm_released();
+        assert!(!sg.is_active());
     }
 }
