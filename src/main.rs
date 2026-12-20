@@ -958,7 +958,7 @@ fn service_state_is_stopped(output: &str) -> bool {
     let (_load, active, sub, main_pid) = parse_systemd_properties(output);
     let active_stopped = matches!(active, Some("inactive" | "failed"));
     let sub_stopped = matches!(sub, Some("dead" | "failed"));
-    let pid_stopped = main_pid.is_none_or(|pid| pid == "0");
+    let pid_stopped = main_pid == Some("0");
     active_stopped && sub_stopped && pid_stopped
 }
 
@@ -1051,7 +1051,7 @@ pub(crate) fn full_system_uninstall_with_hook(
 ) -> Result<()> {
     uninstall_system_with(
         stop_service,
-        || modes::restore_defaults(true),
+        || modes::restore_defaults(false),
         before_cleanup,
         stop_service_confirmed,
         modes::verify_firmware_fan_handoff,
@@ -1061,6 +1061,7 @@ pub(crate) fn full_system_uninstall_with_hook(
             modes::enforce_safe_cooling();
         },
         || {
+            modes::remove_installed_deps();
             let _ = command("/usr/bin/systemctl", &["disable", "asus-power-omarchy.service"]);
             for path in [
                 SERVICE_PATH,
@@ -1437,6 +1438,9 @@ Temperature
         ));
         assert!(!service_state_is_stopped(
             "LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=421\n"
+        ));
+        assert!(!service_state_is_stopped(
+            "LoadState=loaded\nActiveState=inactive\nSubState=dead\n"
         ));
         assert!(service_state_is_active(
             "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=421\n"

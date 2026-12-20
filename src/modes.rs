@@ -721,10 +721,6 @@ fn fan_hwmon_strict() -> Result<Option<PathBuf>> {
     find_hwmon_in(Path::new("/sys/class/hwmon"), "asus_custom_fan_curve")
 }
 
-fn asus_hwmon() -> Option<PathBuf> {
-    asus_hwmon_strict().ok().flatten()
-}
-
 fn fan_hwmon() -> Option<PathBuf> {
     fan_hwmon_strict().ok().flatten()
 }
@@ -776,7 +772,11 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
     if curves.iter().all(Option::is_none) {
         return handoff_fans_to_firmware_required(false, false);
     }
+    let active_tracking = load_fan_control_state().is_active() || load_safeguard_record().is_some();
     let Some(hwmon) = fan_hwmon_strict()? else {
+        if active_tracking {
+            return Err("Custom fan curve hwmon interface is unavailable.".into());
+        }
         return Ok(());
     };
     let supervised = crate::daemon::active();
@@ -794,9 +794,13 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
             write_fan_points(&hwmon, index, *curve, supervised)?;
         }
     }
+    if curve_channels.is_empty() && active_tracking {
+        return Err("No custom fan curve channel is available.".into());
+    }
     if !curve_channels.is_empty() {
         record_fan_control_channels(&curve_channels, &[]);
     }
+    let mut tracked = load_fan_control_state();
     for (idx, curve) in curves.iter().enumerate() {
         let index = idx + 1;
         let enable = hwmon.join(format!("pwm{index}_enable"));
@@ -805,11 +809,20 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
         }
         if curve.is_some() {
             write_value(&enable, 1)?;
-        } else if read::<u32>(&enable) != Some(2) {
-            // Reload factory curve points (3) before returning to firmware auto (2),
-            // and avoid poking EC redundantly when already in firmware auto (2).
+            if read::<u32>(&enable) != Some(1) {
+                return Err(format!("fan_hwmon pwm{index}_enable did not confirm 1"));
+            }
+        } else if tracked.curve_channels.contains(&index) || read::<u32>(&enable) != Some(2) {
+            // Reload factory curve points (3) best-effort before returning to
+            // firmware auto (2), and always issue the firmware reset write for
+            // tracked channels rather than trusting cached pwm_enable == 2.
             let _ = fs::write(&enable, b"3\n");
             write_value(&enable, 2)?;
+            if read::<u32>(&enable) != Some(2) {
+                return Err(format!("fan_hwmon pwm{index}_enable did not confirm 2"));
+            }
+            tracked.curve_channels.retain(|&ch| ch != index);
+            let _ = save_fan_control_state_at(Path::new(FAN_CONTROL_STATE), &tracked);
         }
     }
     Ok(())
@@ -869,10 +882,32 @@ struct SafeguardRecord {
 }
 
 fn load_safeguard_record_at(path: &Path) -> Option<SafeguardRecord> {
-    fs::read(path)
-        .ok()
-        .and_then(|data| serde_json::from_slice::<SafeguardRecord>(&data).ok())
-        .filter(|rec| rec.cpu_triggered || rec.gpu_triggered || rec.override_pending || rec.engaged)
+    match fs::read(path) {
+        Ok(data) => match serde_json::from_slice::<SafeguardRecord>(&data) {
+            Ok(rec)
+                if rec.cpu_triggered
+                    || rec.gpu_triggered
+                    || rec.override_pending
+                    || rec.engaged =>
+            {
+                Some(rec)
+            }
+            Ok(_) => None,
+            Err(_) => Some(SafeguardRecord {
+                cpu_triggered: false,
+                gpu_triggered: false,
+                override_pending: true,
+                engaged: false,
+            }),
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(_) => Some(SafeguardRecord {
+            cpu_triggered: false,
+            gpu_triggered: false,
+            override_pending: true,
+            engaged: false,
+        }),
+    }
 }
 
 fn load_safeguard_record() -> Option<SafeguardRecord> {
@@ -907,19 +942,28 @@ struct FanControlState {
     curve_channels: Vec<usize>,
     #[serde(default)]
     direct_channels: Vec<usize>,
+    #[serde(skip)]
+    corrupted: bool,
 }
 
 impl FanControlState {
     fn is_active(&self) -> bool {
-        !self.curve_channels.is_empty() || !self.direct_channels.is_empty()
+        self.corrupted || !self.curve_channels.is_empty() || !self.direct_channels.is_empty()
     }
 }
 
 fn load_fan_control_state_at(path: &Path) -> FanControlState {
-    fs::read(path)
-        .ok()
-        .and_then(|data| serde_json::from_slice::<FanControlState>(&data).ok())
-        .unwrap_or_default()
+    match fs::read(path) {
+        Ok(data) => serde_json::from_slice::<FanControlState>(&data).unwrap_or(FanControlState {
+            corrupted: true,
+            ..FanControlState::default()
+        }),
+        Err(error) if error.kind() == ErrorKind::NotFound => FanControlState::default(),
+        Err(_) => FanControlState {
+            corrupted: true,
+            ..FanControlState::default()
+        },
+    }
 }
 
 fn load_fan_control_state() -> FanControlState {
@@ -991,9 +1035,10 @@ fn current_handoff_requirements(
         .flatten()
         .and_then(|db| db.get(db.mode).ok().cloned())
         .is_some_and(|mode| uses_custom_fans(&mode));
-    let require_curve = extra_require_curve || !fc.curve_channels.is_empty() || mode_uses_custom;
+    let require_curve =
+        extra_require_curve || fc.corrupted || !fc.curve_channels.is_empty() || mode_uses_custom;
     let require_direct = extra_require_direct || !fc.direct_channels.is_empty();
-    let require_any = has_safeguard || require_curve || require_direct;
+    let require_any = has_safeguard || fc.corrupted || require_curve || require_direct;
     HandoffRequirements {
         require_curve,
         require_direct,
@@ -1025,7 +1070,11 @@ pub(crate) fn enforce_safe_cooling() {
     }
 }
 
-fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> Result<()> {
+fn apply_full_cooling_with(
+    fan_dir: Option<&Path>,
+    direct_dir: Option<&Path>,
+    mut write_enable: impl FnMut(&Path, u32) -> Result<()>,
+) -> Result<()> {
     const MAX_CURVE: Curve = [
         20, 30, 40, 50, 60, 70, 80, 95, 100, 100, 100, 100, 100, 100, 100, 100,
     ];
@@ -1039,18 +1088,16 @@ fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> R
                 present.push(idx);
             }
         }
-        // Two-phase write across all present curve channels: write 100% points
-        // while firmware control (2) is set, then enable (1) and confirm readback.
+        // Stage 100% curve points directly in the driver buffer (avoiding a
+        // prerequisite pwm_enable=2 write that may be failing), then commit each
+        // staged channel to EC via an explicit pwm_enable=1 write and verify
+        // readback. Staging points alone without a successful enable=1 write is
+        // never treated as applied cooling.
         let mut points_ok = [false; 3];
         for &idx in &present {
-            match write_fan_points(hwmon, idx, MAX_CURVE, false) {
+            match write_fan_curve_points_only(hwmon, idx, MAX_CURVE) {
                 Ok(()) => points_ok[idx - 1] = true,
-                Err(error) => {
-                    // Best-effort fallback when pwm_enable rejects writes: still push
-                    // 100% duty points directly so a low-duty curve is not left active.
-                    let _ = write_fan_curve_points_only(hwmon, idx, MAX_CURVE);
-                    failures.push(format!("fan_hwmon pwm{idx} curve: {error}"));
-                }
+                Err(error) => failures.push(format!("fan_hwmon pwm{idx} curve: {error}")),
             }
         }
         for &idx in &present {
@@ -1059,7 +1106,7 @@ fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> R
             }
             let enable = hwmon.join(format!("pwm{idx}_enable"));
             let top_pwm = hwmon.join(format!("pwm{idx}_auto_point8_pwm"));
-            match write_value(&enable, 1) {
+            match write_enable(&enable, 1) {
                 Ok(()) => {
                     if read::<u32>(&enable) == Some(1) && read::<u32>(&top_pwm) == Some(255) {
                         confirmed_channels += 1;
@@ -1080,7 +1127,7 @@ fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> R
             if !enable.exists() {
                 continue;
             }
-            match write_value(&enable, 0) {
+            match write_enable(&enable, 0) {
                 Ok(()) => {
                     if read::<u32>(&enable) == Some(0) {
                         confirmed_channels += 1;
@@ -1100,6 +1147,10 @@ fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> R
     } else {
         Ok(())
     }
+}
+
+fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> Result<()> {
+    apply_full_cooling_with(fan_dir, direct_dir, write_value)
 }
 
 fn apply_full_cooling_override() -> Result<()> {
@@ -1127,10 +1178,12 @@ fn apply_full_cooling_override() -> Result<()> {
     apply_full_cooling_in(fan.as_deref(), direct.as_deref())
 }
 
-fn clear_direct_fan_override_in(
+fn clear_direct_fan_override_with(
     direct_dir: Option<&Path>,
     require_direct: bool,
+    force_write_present: bool,
     recorded_channels: &[usize],
+    mut write_enable: impl FnMut(&Path, u32) -> Result<()>,
 ) -> Result<usize> {
     let mut failures = Vec::new();
     let mut confirmed = 0usize;
@@ -1154,8 +1207,11 @@ fn clear_direct_fan_override_in(
             continue;
         }
         let current = read::<u32>(&enable);
-        if matches!(current, Some(0) | None) || (required && current != Some(2)) {
-            match write_value(&enable, 2) {
+        // Always perform a firmware write for tracked/required channels rather than
+        // trusting readback == 2, because the driver can report cached 2 after a
+        // failed WMI write.
+        if must_confirm || force_write_present || matches!(current, Some(0) | None) {
+            match write_enable(&enable, 2) {
                 Ok(()) => {
                     if read::<u32>(&enable) == Some(2) {
                         confirmed += 1;
@@ -1184,19 +1240,27 @@ fn clear_direct_fan_override_required(extra_require_direct: bool) -> Result<()> 
     let fc = load_fan_control_state();
     let direct = asus_hwmon_strict()?;
     let require_direct = extra_require_direct || !fc.direct_channels.is_empty();
-    clear_direct_fan_override_in(direct.as_deref(), require_direct, &fc.direct_channels)?;
+    clear_direct_fan_override_with(
+        direct.as_deref(),
+        require_direct,
+        require_direct || load_safeguard_record().is_some(),
+        &fc.direct_channels,
+        write_value,
+    )?;
     clear_direct_fan_control_channels();
     Ok(())
 }
 
-fn handoff_fans_to_firmware_in(
+fn handoff_fans_to_firmware_with(
     fan_dir: Option<&Path>,
     direct_dir: Option<&Path>,
     reqs: &HandoffRequirements,
+    mut write_enable: impl FnMut(&Path, u32) -> Result<()>,
 ) -> Result<()> {
     let mut failures = Vec::new();
     let mut confirmed_curves = 0usize;
     let must_confirm_curves = reqs.require_curve || !reqs.curve_channels.is_empty();
+    let force_firmware_reset = must_confirm_curves || reqs.require_any;
 
     if let Some(hwmon) = fan_dir {
         for idx in 1..=3 {
@@ -1208,11 +1272,13 @@ fn handoff_fans_to_firmware_in(
                 }
                 continue;
             }
-            if read::<u32>(&enable) != Some(2) {
-                // Reload factory curve points (3) best-effort before returning to
-                // firmware automatic control (2), then confirm readback == 2.
-                let _ = fs::write(&enable, b"3\n");
-                match write_value(&enable, 2) {
+            // In Linux asus-wmi, a failed pwm_enable=2/3 write (or staged curve
+            // edit) leaves data->enabled=false so sysfs reads back 2 even when
+            // the firmware operation failed. Always require a successful write of
+            // 2 on tracked/required channels rather than trusting readback == 2.
+            if force_firmware_reset || read::<u32>(&enable) != Some(2) {
+                let _ = write_enable(&enable, 3);
+                match write_enable(&enable, 2) {
                     Ok(()) => {
                         if read::<u32>(&enable) == Some(2) {
                             confirmed_curves += 1;
@@ -1244,14 +1310,27 @@ fn handoff_fans_to_firmware_in(
         return Err(failures.join("; "));
     }
 
-    let confirmed_direct =
-        clear_direct_fan_override_in(direct_dir, reqs.require_direct, &reqs.direct_channels)?;
+    let confirmed_direct = clear_direct_fan_override_with(
+        direct_dir,
+        reqs.require_direct,
+        reqs.require_any,
+        &reqs.direct_channels,
+        write_enable,
+    )?;
     if reqs.require_any && confirmed_curves == 0 && confirmed_direct == 0 {
         return Err(
             "No controllable fan interface available to confirm firmware handoff.".into(),
         );
     }
     Ok(())
+}
+
+fn handoff_fans_to_firmware_in(
+    fan_dir: Option<&Path>,
+    direct_dir: Option<&Path>,
+    reqs: &HandoffRequirements,
+) -> Result<()> {
+    handoff_fans_to_firmware_with(fan_dir, direct_dir, reqs, write_value)
 }
 
 fn handoff_fans_to_firmware_required(
@@ -1475,6 +1554,7 @@ fn apply_mode(mode: &Mode, switch_platform: bool, retain_override: bool) -> Resu
         match apply_full_cooling_override() {
             Ok(()) => override_confirmed = true,
             Err(error) => {
+                persist_recovery_state_if_needed();
                 eprintln!(
                     "ASUS Power safeguard: could not confirm 100% cooling after transition (will retry): {error}"
                 );
@@ -1482,12 +1562,22 @@ fn apply_mode(mode: &Mode, switch_platform: bool, retain_override: bool) -> Resu
         }
     } else if uses_custom_fans(mode) {
         let fan_curves = mode_fan_curves(mode);
-        write_fans(fan_curves)?;
+        if let Err(error) = write_fans(fan_curves) {
+            if load_safeguard_record().is_some() {
+                persist_recovery_state_if_needed();
+                enforce_safe_cooling();
+            }
+            return Err(error);
+        }
         if clear_direct_fan_override_required(false).is_ok() && !needs_fan_safeguard(mode) {
             clear_safeguard_record();
         }
     } else {
-        handoff_fans_to_firmware_required(false, false)?;
+        if let Err(error) = handoff_fans_to_firmware_required(false, false) {
+            persist_recovery_state_if_needed();
+            enforce_safe_cooling();
+            return Err(error);
+        }
         clear_safeguard_record();
     }
     let power = mode.power().collect::<Vec<_>>();
@@ -1801,23 +1891,35 @@ pub(crate) fn restore_defaults(remove_deps: bool) -> Result<()> {
 
     // 7. Remove optional system packages that were installed by this plugin (only on full uninstall)
     if remove_deps {
-        for pkg in &baseline.installed_deps {
-            if !matches!(pkg.as_str(), "asusctl" | "supergfxctl" | "cardwire") {
-                continue;
-            }
-            let svc = match pkg.as_str() {
-                "asusctl" => Some("asusd.service"),
-                "supergfxctl" => Some("supergfxd.service"),
-                "cardwire" => Some("cardwired.service"),
-                _ => None,
-            };
-            if let Some(svc) = svc {
-                let _ = crate::command("/usr/bin/systemctl", &["disable", "--now", svc]);
-            }
-            let _ = crate::command("/usr/bin/pacman", &["-Rs", "--noconfirm", pkg]);
-        }
+        remove_installed_deps_from(&baseline);
     }
     Ok(())
+}
+
+fn remove_installed_deps_from(baseline: &Baseline) {
+    for pkg in &baseline.installed_deps {
+        if !matches!(pkg.as_str(), "asusctl" | "supergfxctl" | "cardwire") {
+            continue;
+        }
+        let svc = match pkg.as_str() {
+            "asusctl" => Some("asusd.service"),
+            "supergfxctl" => Some("supergfxd.service"),
+            "cardwire" => Some("cardwired.service"),
+            _ => None,
+        };
+        if let Some(svc) = svc {
+            let _ = crate::command("/usr/bin/systemctl", &["disable", "--now", svc]);
+        }
+        let _ = crate::command("/usr/bin/pacman", &["-Rs", "--noconfirm", pkg]);
+    }
+}
+
+pub(crate) fn remove_installed_deps() {
+    let baseline: Baseline = fs::read(BASELINE)
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    remove_installed_deps_from(&baseline);
 }
 
 fn fan_purge(value: &str) -> Result<()> {
@@ -1827,8 +1929,8 @@ fn fan_purge(value: &str) -> Result<()> {
         .filter(|s| matches!(s, 20 | 30 | 60))
         .ok_or("Purge duration must be 20, 30, or 60 seconds.")?;
     let _guard = lock()?;
-    let hwmon = fan_hwmon();
-    let direct_hwmon = asus_hwmon();
+    let hwmon = fan_hwmon_strict()?;
+    let direct_hwmon = asus_hwmon_strict()?;
     if hwmon.is_none() && direct_hwmon.is_none() {
         return Err("Fan curve control is unavailable.".into());
     }
@@ -1850,12 +1952,25 @@ fn fan_purge(value: &str) -> Result<()> {
     }
     // Also engage direct EC full-speed mode (pwm*_enable = 0 on `asus` hwmon) when available
     // so both CPU and GPU fans spin up immediately without thermal curve ramp delay.
-    let mut direct_used = [false; 3];
+    let mut direct_channels = Vec::new();
     if let Some(ref direct) = direct_hwmon {
         for (idx, _) in FANS.iter().enumerate() {
-            let enable = direct.join(format!("pwm{}_enable", idx + 1));
-            if enable.exists() && fs::write(&enable, b"0\n").is_ok() {
-                direct_used[idx] = true;
+            let index = idx + 1;
+            let enable = direct.join(format!("pwm{index}_enable"));
+            if enable.exists() {
+                direct_channels.push(index);
+            }
+        }
+    }
+    if !direct_channels.is_empty() {
+        record_fan_control_channels(&[], &direct_channels);
+    }
+    let mut direct_used = [false; 3];
+    if let Some(ref direct) = direct_hwmon {
+        for &index in &direct_channels {
+            let enable = direct.join(format!("pwm{index}_enable"));
+            if write_value(&enable, 0).is_ok() {
+                direct_used[index - 1] = true;
             }
         }
     }
@@ -1863,32 +1978,23 @@ fn fan_purge(value: &str) -> Result<()> {
         return Err("No controllable fans found.".into());
     }
     std::thread::sleep(Duration::from_secs(secs));
-    if let Some(ref direct) = direct_hwmon {
-        for (idx, used) in direct_used.iter().enumerate() {
-            if *used {
-                let _ = fs::write(direct.join(format!("pwm{}_enable", idx + 1)), b"2\n");
-            }
-        }
+    // Never release 100% cooling when an active thermal safeguard is engaged.
+    if load_safeguard_record().is_some() {
+        let _ = apply_full_cooling_override();
+        return Ok(());
     }
-    // Reload the real firmware curve into hwmon (pwm*_enable=3 -> 2) so max_curve
-    // from purge is never left behind or cached as a stock factory curve.
-    if let Some(ref hwmon) = hwmon {
-        for (idx, used) in active_fans.iter().enumerate() {
-            if *used {
-                let enable = hwmon.join(format!("pwm{}_enable", idx + 1));
-                let _ = fs::write(&enable, b"3\n");
-                let _ = fs::write(&enable, b"2\n");
-            }
-        }
+    if let Err(error) = handoff_fans_to_firmware_required(false, false) {
+        persist_recovery_state_if_needed();
+        enforce_safe_cooling();
+        return Err(format!(
+            "Could not restore firmware fan control after purge: {error}"
+        ));
     }
-    let restored = load()
+    let _ = load()
         .ok()
         .flatten()
         .and_then(|db| db.get(db.mode).ok().cloned())
-        .is_some_and(|mode| apply(&mode, false).is_ok());
-    if !restored {
-        let _ = write_fans([None, None, None]);
-    }
+        .map(|mode| apply(&mode, false));
     Ok(())
 }
 
@@ -1949,7 +2055,10 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
             };
             let db = load()?.unwrap_or_else(initial);
             let mode = db.get(id)?;
-            let firmware = args.len() == 3 && current_base() == mode.base && fan_hwmon().is_some();
+            let firmware = args.len() == 3
+                && current_base() == mode.base
+                && fan_hwmon().is_some()
+                && load_safeguard_record().is_none();
             let curves = FANS
                 .into_iter()
                 .map(|fan| {
@@ -2199,7 +2308,7 @@ fn watch_loop(fan_safeguard: &mut FanSafeguard, applied: &mut Option<(u8, Mode)>
                                     let handoff_ok = if uses_custom_fans(&mode) {
                                         clear_direct_fan_override_required(false).is_ok()
                                     } else {
-                                        handoff_fans_to_firmware_required(false, false).is_ok()
+                                        handoff_fans_to_firmware_required(true, false).is_ok()
                                     };
                                     if handoff_ok {
                                         clear_safeguard_record();
@@ -2215,6 +2324,10 @@ fn watch_loop(fan_safeguard: &mut FanSafeguard, applied: &mut Option<(u8, Mode)>
                                 last_stamp = state_stamp();
                             }
                             Err(error) => {
+                                if fan_safeguard.is_active() {
+                                    fan_safeguard.require_reconfirm();
+                                    save_safeguard_record(fan_safeguard.record());
+                                }
                                 eprintln!("Could not restore the mode for the power source: {error}");
                                 next_retry = now + Duration::from_secs(15);
                             }
@@ -2230,7 +2343,16 @@ fn watch_loop(fan_safeguard: &mut FanSafeguard, applied: &mut Option<(u8, Mode)>
                         };
                         let mode = db.get(id)?.clone();
                         let retain = fan_safeguard.is_active() && needs_fan_safeguard(&mode);
-                        let confirmed = apply_mode(&mode, false, retain)?;
+                        let confirmed = match apply_mode(&mode, false, retain) {
+                            Ok(confirmed) => confirmed,
+                            Err(error) => {
+                                if fan_safeguard.is_active() {
+                                    fan_safeguard.require_reconfirm();
+                                    save_safeguard_record(fan_safeguard.record());
+                                }
+                                return Err(error);
+                            }
+                        };
                         if retain {
                             if confirmed {
                                 let rec = fan_safeguard.record();
@@ -2247,7 +2369,7 @@ fn watch_loop(fan_safeguard: &mut FanSafeguard, applied: &mut Option<(u8, Mode)>
                             let handoff_ok = if uses_custom_fans(&mode) {
                                 clear_direct_fan_override_required(false).is_ok()
                             } else {
-                                handoff_fans_to_firmware_required(false, false).is_ok()
+                                handoff_fans_to_firmware_required(true, false).is_ok()
                             };
                             if handoff_ok {
                                 clear_safeguard_record();
@@ -2289,7 +2411,7 @@ fn watch_loop(fan_safeguard: &mut FanSafeguard, applied: &mut Option<(u8, Mode)>
                                 let handoff_ok = if uses_custom_fans(mode) {
                                     clear_direct_fan_override_required(false).is_ok()
                                 } else {
-                                    handoff_fans_to_firmware_required(false, false).is_ok()
+                                    handoff_fans_to_firmware_required(true, false).is_ok()
                                 };
                                 if handoff_ok {
                                     clear_safeguard_record();
@@ -2379,10 +2501,14 @@ fn watch_loop(fan_safeguard: &mut FanSafeguard, applied: &mut Option<(u8, Mode)>
                                 eprintln!(
                                     "ASUS Power safeguard: failed to clear direct fan override (will retry): {error}"
                                 );
+                                fan_safeguard.require_reconfirm();
+                                save_safeguard_record(fan_safeguard.record());
                             } else if let Err(error) = write_fans(mode_fan_curves(mode)) {
                                 eprintln!(
                                     "ASUS Power safeguard: failed to restore custom fan curves (will retry): {error}"
                                 );
+                                fan_safeguard.require_reconfirm();
+                                save_safeguard_record(fan_safeguard.record());
                             } else {
                                 clear_safeguard_record();
                                 fan_safeguard.confirm_released();
@@ -2534,7 +2660,12 @@ pub(crate) fn watch() -> Result<()> {
     let needs_supervision = applied
         .as_ref()
         .is_some_and(|(_, mode)| needs_fan_safeguard(mode))
-        || load_fan_control_state().is_active();
+        || load_fan_control_state().is_active()
+        || load()
+            .ok()
+            .flatten()
+            .and_then(|db| db.get(db.mode).ok().cloned())
+            .is_some_and(|mode| needs_fan_safeguard(&mode));
     run_shutdown_handoff(&mut fan_safeguard, needs_supervision)
 }
 #[cfg(test)]
@@ -3166,5 +3297,221 @@ mod tests {
         assert!(load_safeguard_record_at(&state).is_none());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn failed_firmware_reset_that_reads_back_2_is_never_treated_as_success_on_retry() {
+        let base = std::env::temp_dir().join(format!("asus-power-sg-readback2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let fan_dir = base.join("curve");
+        let direct_dir = base.join("direct");
+        let state = base.join("safeguard.json");
+        fs::create_dir_all(&fan_dir).unwrap();
+        fs::create_dir_all(&direct_dir).unwrap();
+
+        let fan_enable = fan_dir.join("pwm1_enable");
+        let direct_enable = direct_dir.join("pwm1_enable");
+        fs::write(&fan_enable, "1\n").unwrap();
+        for p in 1..=8 {
+            fs::write(fan_dir.join(format!("pwm1_auto_point{p}_temp")), "50\n").unwrap();
+            fs::write(fan_dir.join(format!("pwm1_auto_point{p}_pwm")), "64\n").unwrap();
+        }
+        fs::write(&direct_enable, "0\n").unwrap();
+
+        let reqs = HandoffRequirements {
+            require_curve: true,
+            require_direct: true,
+            require_any: true,
+            curve_channels: vec![1],
+            direct_channels: vec![1],
+        };
+
+        // Simulate Linux asus-wmi: writing 2 updates the driver's in-memory flag
+        // (so sysfs immediately reads back 2) even though the firmware WMI call fails.
+        let mut fan_reset_writes = 0usize;
+        let mut direct_writes = 0usize;
+        for _attempt in 0..3 {
+            let err = handoff_fans_to_firmware_with(
+                Some(&fan_dir),
+                Some(&direct_dir),
+                &reqs,
+                |path, val| {
+                    if path == fan_enable {
+                        if val == 2 {
+                            fan_reset_writes += 1;
+                            // Driver updates in-memory flag to 2 before failing WMI call.
+                            fs::write(path, "2\n").unwrap();
+                            return Err("EIO: firmware WMI reset failed".into());
+                        }
+                        return write_value(path, val);
+                    }
+                    if path == direct_enable {
+                        direct_writes += 1;
+                        return write_value(path, val);
+                    }
+                    write_value(path, val)
+                },
+            )
+            .expect_err("failed firmware write reading back 2 must fail every retry");
+            assert!(err.contains("firmware WMI reset failed"));
+            // Sysfs already reads back 2, yet direct 100% cooling must NOT be released.
+            assert_eq!(read::<u32>(&fan_enable), Some(2));
+            assert_eq!(read::<u32>(&direct_enable), Some(0));
+        }
+        assert_eq!(
+            fan_reset_writes, 3,
+            "every retry must re-issue the firmware reset write instead of trusting readback == 2"
+        );
+        assert_eq!(
+            direct_writes, 0,
+            "direct cooling must not be touched while custom curve reset fails"
+        );
+
+        // Now simulate shutdown_fan_handoff seeing the same failed-reset-reading-2 path:
+        // recovery state must stay persisted and shutdown must return Err.
+        let mut sg = FanSafeguard::default();
+        sg.confirm_engaged(true, false);
+        save_safeguard_record_at(&state, sg.record()).unwrap();
+        let res = shutdown_fan_handoff(
+            &mut sg,
+            true,
+            &state,
+            || {
+                handoff_fans_to_firmware_with(
+                    Some(&fan_dir),
+                    Some(&direct_dir),
+                    &reqs,
+                    |path, val| {
+                        if path == fan_enable && val == 2 {
+                            fs::write(path, "2\n").unwrap();
+                            return Err("EIO: firmware WMI reset failed".into());
+                        }
+                        write_value(path, val)
+                    },
+                )
+            },
+            || apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir)),
+        );
+        assert!(res.is_err());
+        assert_eq!(read::<u32>(&fan_enable), Some(1));
+        assert_eq!(read::<u32>(fan_dir.join("pwm1_auto_point8_pwm")), Some(255));
+        assert_eq!(read::<u32>(&direct_enable), Some(0));
+        let rec = load_safeguard_record_at(&state).expect("recovery state must be preserved");
+        assert!(rec.override_pending);
+        assert!(rec.cpu_triggered);
+
+        // Simulate direct-channel reset failing after writing cached 2: retry must also
+        // refuse to treat readback == 2 as success.
+        let mut direct_reset_writes = 0usize;
+        for _attempt in 0..2 {
+            let err = handoff_fans_to_firmware_with(
+                Some(&fan_dir),
+                Some(&direct_dir),
+                &reqs,
+                |path, val| {
+                    if path == direct_enable && val == 2 {
+                        direct_reset_writes += 1;
+                        fs::write(path, "2\n").unwrap();
+                        return Err("EIO: direct reset failed".into());
+                    }
+                    write_value(path, val)
+                },
+            )
+            .expect_err("failed direct reset reading back 2 must fail every retry");
+            assert!(err.contains("direct reset failed"));
+            assert_eq!(read::<u32>(&direct_enable), Some(2));
+        }
+        assert_eq!(direct_reset_writes, 2);
+
+        // Once both firmware writes genuinely succeed, handoff confirms cleanly even when
+        // both files already read back 2 beforehand.
+        let mut final_fan_writes = 0usize;
+        let mut final_direct_writes = 0usize;
+        handoff_fans_to_firmware_with(
+            Some(&fan_dir),
+            Some(&direct_dir),
+            &reqs,
+            |path, val| {
+                if path == fan_enable && val == 2 {
+                    final_fan_writes += 1;
+                } else if path == direct_enable && val == 2 {
+                    final_direct_writes += 1;
+                }
+                write_value(path, val)
+            },
+        )
+        .unwrap();
+        assert_eq!(final_fan_writes, 1);
+        assert_eq!(final_direct_writes, 1);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn full_cooling_commits_staged_curve_via_enable_1_without_direct_override() {
+        let base = std::env::temp_dir().join(format!("asus-power-sg-commit1-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let fan_dir = base.join("curve");
+        fs::create_dir_all(&fan_dir).unwrap();
+
+        let fan_enable = fan_dir.join("pwm1_enable");
+        fs::write(&fan_enable, "2\n").unwrap();
+        for p in 1..=8 {
+            fs::write(fan_dir.join(format!("pwm1_auto_point{p}_temp")), "50\n").unwrap();
+            fs::write(fan_dir.join(format!("pwm1_auto_point{p}_pwm")), "64\n").unwrap();
+        }
+
+        // System with NO direct override (direct_dir = None) where pwm_enable=2 fails
+        // while pwm_enable=1 succeeds: staging MAX_CURVE + enable=1 must apply 100% curve.
+        let mut wrote_enable_1 = false;
+        apply_full_cooling_with(Some(&fan_dir), None, |path, val| {
+            if val == 2 {
+                return Err("EIO: pwm_enable=2 unsupported/failing".into());
+            }
+            if path == fan_enable && val == 1 {
+                wrote_enable_1 = true;
+            }
+            write_value(path, val)
+        })
+        .unwrap();
+        assert!(wrote_enable_1);
+        assert_eq!(read::<u32>(&fan_enable), Some(1));
+        assert_eq!(read::<u32>(fan_dir.join("pwm1_auto_point8_pwm")), Some(255));
+
+        // If pwm_enable=1 also fails, staging curve points alone must NEVER succeed.
+        let err = apply_full_cooling_with(Some(&fan_dir), None, |path, val| {
+            if path == fan_enable && val == 1 {
+                return Err("EIO: enable=1 failed".into());
+            }
+            write_value(path, val)
+        })
+        .expect_err("staging points without successful enable=1 must fail");
+        assert!(err.contains("enable=1 failed"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn corrupted_safeguard_file_fails_closed_as_pending_override() {
+        let dir = std::env::temp_dir().join(format!("asus-power-sg-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("safeguard.json");
+
+        assert!(load_safeguard_record_at(&state).is_none());
+        fs::write(&state, b"{not valid json").unwrap();
+        let rec = load_safeguard_record_at(&state)
+            .expect("corrupted safeguard file must fail closed as active recovery");
+        assert!(rec.override_pending);
+        assert!(!rec.engaged);
+
+        let fc_path = dir.join("fan-control.json");
+        assert!(!load_fan_control_state_at(&fc_path).is_active());
+        fs::write(&fc_path, b"corrupt").unwrap();
+        let fc = load_fan_control_state_at(&fc_path);
+        assert!(fc.is_active());
+        assert!(fc.corrupted);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -8,10 +8,18 @@ local_bin="$HOME/.local/bin/asus-power-omarchy"
 plugin="$HOME/.config/omarchy/plugins/io.github.basko23.asus-power"
 
 stop_and_verify_service() {
+  local extra_arg="${1:-}"
   local load_state active_state sub_state main_pid
-  load_state="$(systemctl show -p LoadState --value asus-power-omarchy.service 2>/dev/null || true)"
-  if [[ "$load_state" != "loaded" ]] && ! systemctl is-active --quiet asus-power-omarchy.service && ! systemctl is-enabled --quiet asus-power-omarchy.service; then
-    return 0
+  if [[ ! -f /etc/systemd/system/asus-power-omarchy.service ]]; then
+    load_state="$(systemctl show -p LoadState --value asus-power-omarchy.service 2>/dev/null || true)"
+    if [[ "$load_state" != "loaded" ]]; then
+      if [[ -n "$extra_arg" && -x /usr/local/bin/asus-power-omarchy ]]; then
+        sudo /usr/local/bin/asus-power-omarchy restore-defaults "$extra_arg"
+      fi
+      return 0
+    fi
+  else
+    load_state="$(systemctl show -p LoadState --value asus-power-omarchy.service)"
   fi
   sudo systemctl stop asus-power-omarchy.service
   active_state="$(systemctl show -p ActiveState --value asus-power-omarchy.service)"
@@ -21,8 +29,12 @@ stop_and_verify_service() {
     printf 'Refusing to continue: asus-power-omarchy.service did not stop cleanly (%s/%s, pid=%s).\n' "$active_state" "$sub_state" "$main_pid" >&2
     exit 1
   fi
-  if [ -x /usr/local/bin/asus-power-omarchy ] && ! sudo /usr/local/bin/asus-power-omarchy restore-defaults; then
+  if [ -x /usr/local/bin/asus-power-omarchy ] && ! sudo /usr/local/bin/asus-power-omarchy restore-defaults ${extra_arg:+"$extra_arg"}; then
     sudo systemctl start asus-power-omarchy.service
+    active_state="$(systemctl show -p ActiveState --value asus-power-omarchy.service)"
+    if [[ "$active_state" != "active" ]]; then
+      printf 'Failed to restart asus-power-omarchy.service after handoff failure (%s).\n' "$active_state" >&2
+    fi
     exit 1
   fi
   sudo systemctl disable asus-power-omarchy.service || true
@@ -95,9 +107,9 @@ case "${1:-user}" in
     ;;
   uninstall)
     if [ -x /usr/local/bin/asus-power-omarchy ]; then
-      sudo /usr/local/bin/asus-power-omarchy restore-defaults --remove-deps
+      sudo /usr/local/bin/asus-power-omarchy restore-defaults
     fi
-    stop_and_verify_service
+    stop_and_verify_service --remove-deps
     if [ -x "$local_bin" ]; then
       "$local_bin" integrate disable || true
     fi
