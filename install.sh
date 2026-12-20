@@ -7,6 +7,27 @@ binary="$PWD/target/release/asus-power-omarchy"
 local_bin="$HOME/.local/bin/asus-power-omarchy"
 plugin="$HOME/.config/omarchy/plugins/io.github.basko23.asus-power"
 
+stop_and_verify_service() {
+  local load_state active_state sub_state main_pid
+  load_state="$(systemctl show -p LoadState --value asus-power-omarchy.service 2>/dev/null || true)"
+  if [[ "$load_state" != "loaded" ]] && ! systemctl is-active --quiet asus-power-omarchy.service && ! systemctl is-enabled --quiet asus-power-omarchy.service; then
+    return 0
+  fi
+  sudo systemctl stop asus-power-omarchy.service
+  active_state="$(systemctl show -p ActiveState --value asus-power-omarchy.service)"
+  sub_state="$(systemctl show -p SubState --value asus-power-omarchy.service)"
+  main_pid="$(systemctl show -p MainPID --value asus-power-omarchy.service)"
+  if [[ "$active_state" != "inactive" && "$active_state" != "failed" ]] || [[ "$sub_state" != "dead" && "$sub_state" != "failed" ]] || [[ "$main_pid" != "0" ]]; then
+    printf 'Refusing to continue: asus-power-omarchy.service did not stop cleanly (%s/%s, pid=%s).\n' "$active_state" "$sub_state" "$main_pid" >&2
+    exit 1
+  fi
+  if [ -x /usr/local/bin/asus-power-omarchy ] && ! sudo /usr/local/bin/asus-power-omarchy restore-defaults; then
+    sudo systemctl start asus-power-omarchy.service
+    exit 1
+  fi
+  sudo systemctl disable asus-power-omarchy.service || true
+}
+
 case "${1:-user}" in
   install)
     "$0" user
@@ -68,14 +89,7 @@ case "${1:-user}" in
     if [ -x /usr/local/bin/asus-power-omarchy ]; then
       sudo /usr/local/bin/asus-power-omarchy restore-defaults
     fi
-    if systemctl is-active --quiet asus-power-omarchy.service || systemctl is-enabled --quiet asus-power-omarchy.service; then
-      sudo systemctl stop asus-power-omarchy.service
-      if [ -x /usr/local/bin/asus-power-omarchy ] && ! sudo /usr/local/bin/asus-power-omarchy restore-defaults; then
-        sudo systemctl start asus-power-omarchy.service || true
-        exit 1
-      fi
-      sudo systemctl disable asus-power-omarchy.service
-    fi
+    stop_and_verify_service
     rm -f "$HOME/.config/uwsm/env.d/80-asus-power-igpu"
     "$local_bin" integrate disable || true
     ;;
@@ -83,14 +97,7 @@ case "${1:-user}" in
     if [ -x /usr/local/bin/asus-power-omarchy ]; then
       sudo /usr/local/bin/asus-power-omarchy restore-defaults --remove-deps
     fi
-    if systemctl is-active --quiet asus-power-omarchy.service || systemctl is-enabled --quiet asus-power-omarchy.service; then
-      sudo systemctl stop asus-power-omarchy.service
-      if [ -x /usr/local/bin/asus-power-omarchy ] && ! sudo /usr/local/bin/asus-power-omarchy restore-defaults; then
-        sudo systemctl start asus-power-omarchy.service || true
-        exit 1
-      fi
-      sudo systemctl disable asus-power-omarchy.service
-    fi
+    stop_and_verify_service
     if [ -x "$local_bin" ]; then
       "$local_bin" integrate disable || true
     fi

@@ -933,6 +933,89 @@ fn number(value: &str) -> Result<u32> {
         .map_err(|_| "Expected an unsigned integer.".into())
 }
 
+fn parse_systemd_properties(
+    output: &str,
+) -> (Option<&str>, Option<&str>, Option<&str>, Option<&str>) {
+    let mut load = None;
+    let mut active = None;
+    let mut sub = None;
+    let mut main_pid = None;
+    for line in output.lines() {
+        if let Some(v) = line.strip_prefix("LoadState=") {
+            load = Some(v.trim());
+        } else if let Some(v) = line.strip_prefix("ActiveState=") {
+            active = Some(v.trim());
+        } else if let Some(v) = line.strip_prefix("SubState=") {
+            sub = Some(v.trim());
+        } else if let Some(v) = line.strip_prefix("MainPID=") {
+            main_pid = Some(v.trim());
+        }
+    }
+    (load, active, sub, main_pid)
+}
+
+fn service_state_is_stopped(output: &str) -> bool {
+    let (_load, active, sub, main_pid) = parse_systemd_properties(output);
+    let active_stopped = matches!(active, Some("inactive" | "failed"));
+    let sub_stopped = matches!(sub, Some("dead" | "failed"));
+    let pid_stopped = main_pid.is_none_or(|pid| pid == "0");
+    active_stopped && sub_stopped && pid_stopped
+}
+
+fn service_state_is_active(output: &str) -> bool {
+    let (_load, active, sub, _main_pid) = parse_systemd_properties(output);
+    active == Some("active") && matches!(sub, Some("running" | "exited"))
+}
+
+fn query_service_state() -> Result<String> {
+    command(
+        "/usr/bin/systemctl",
+        &[
+            "show",
+            "-p",
+            "LoadState",
+            "-p",
+            "ActiveState",
+            "-p",
+            "SubState",
+            "-p",
+            "MainPID",
+            "asus-power-omarchy.service",
+        ],
+    )
+}
+
+fn stop_service_confirmed() -> Result<()> {
+    let before = query_service_state()?;
+    if service_state_is_stopped(&before) {
+        return Ok(());
+    }
+    command("/usr/bin/systemctl", &["stop", "asus-power-omarchy.service"])?;
+    let after = query_service_state()?;
+    if service_state_is_stopped(&after) {
+        Ok(())
+    } else {
+        Err(format!(
+            "asus-power-omarchy.service did not confirm stopped state: {}",
+            after.lines().collect::<Vec<_>>().join(", ")
+        ))
+    }
+}
+
+fn start_service_confirmed() -> Result<()> {
+    command("/usr/bin/systemctl", &["start", "asus-power-omarchy.service"])?;
+    let after = query_service_state()?;
+    if service_state_is_active(&after) {
+        Ok(())
+    } else {
+        Err(format!(
+            "asus-power-omarchy.service did not confirm active state after restart: {}",
+            after.lines().collect::<Vec<_>>().join(", ")
+        ))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn uninstall_system_with(
     stop_service: bool,
     restore: impl FnOnce() -> Result<()>,
@@ -940,13 +1023,19 @@ fn uninstall_system_with(
     stop_svc: impl FnOnce() -> Result<()>,
     verify_handoff: impl FnOnce() -> Result<()>,
     restart_svc: impl FnOnce() -> Result<()>,
+    on_restart_failure: impl FnOnce(),
     cleanup: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     restore()?;
     if stop_service {
         stop_svc()?;
         if let Err(error) = verify_handoff() {
-            let _ = restart_svc();
+            if let Err(restart_error) = restart_svc() {
+                on_restart_failure();
+                return Err(format!(
+                    "{error}; additionally failed to restart supervision service: {restart_error}"
+                ));
+            }
             return Err(error);
         }
     } else {
@@ -964,14 +1053,12 @@ pub(crate) fn full_system_uninstall_with_hook(
         stop_service,
         || modes::restore_defaults(true),
         before_cleanup,
-        || {
-            let _ = command("/usr/bin/systemctl", &["stop", "asus-power-omarchy.service"]);
-            Ok(())
-        },
+        stop_service_confirmed,
         modes::verify_firmware_fan_handoff,
+        start_service_confirmed,
         || {
-            let _ = command("/usr/bin/systemctl", &["start", "asus-power-omarchy.service"]);
-            Ok(())
+            modes::persist_recovery_state_if_needed();
+            modes::enforce_safe_cooling();
         },
         || {
             let _ = command("/usr/bin/systemctl", &["disable", "asus-power-omarchy.service"]);
@@ -1332,7 +1419,36 @@ Temperature
     }
 
     #[test]
-    fn uninstall_aborts_and_preserves_state_when_firmware_handoff_fails() {
+    fn parses_systemd_service_stop_and_active_states() {
+        assert!(service_state_is_stopped(
+            "LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\n"
+        ));
+        assert!(service_state_is_stopped(
+            "LoadState=loaded\nActiveState=failed\nSubState=failed\nMainPID=0\n"
+        ));
+        assert!(service_state_is_stopped(
+            "LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\n"
+        ));
+        assert!(!service_state_is_stopped(
+            "LoadState=loaded\nActiveState=deactivating\nSubState=stop-sigterm\nMainPID=421\n"
+        ));
+        assert!(!service_state_is_stopped(
+            "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=421\n"
+        ));
+        assert!(!service_state_is_stopped(
+            "LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=421\n"
+        ));
+        assert!(service_state_is_active(
+            "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=421\n"
+        ));
+        assert!(!service_state_is_active(
+            "LoadState=loaded\nActiveState=failed\nSubState=failed\nMainPID=0\n"
+        ));
+    }
+
+    #[test]
+    fn uninstall_aborts_on_restore_stop_handoff_or_restart_failure() {
+        // 1. Restore failure aborts before stop or cleanup.
         let mut stopped = false;
         let mut restarted = false;
         let mut cleaned = false;
@@ -1349,6 +1465,7 @@ Temperature
                 restarted = true;
                 Ok(())
             },
+            || panic!("on_restart_failure must not run when restart was not attempted"),
             || {
                 cleaned = true;
                 Ok(())
@@ -1360,7 +1477,31 @@ Temperature
         assert!(!restarted);
         assert!(!cleaned);
 
-        // If post-stop verification fails, supervision must be restarted and state preserved.
+        // 2. Unconfirmed service stop aborts BEFORE verify_handoff or cleanup.
+        let mut verified = false;
+        let mut cleaned = false;
+        let err = uninstall_system_with(
+            true,
+            || Ok(()),
+            || panic!("before_cleanup must not run if service did not stop"),
+            || Err("service still deactivating".into()),
+            || {
+                verified = true;
+                Ok(())
+            },
+            || panic!("restart must not run when stop failed"),
+            || panic!("on_restart_failure must not run when stop failed"),
+            || {
+                cleaned = true;
+                Ok(())
+            },
+        )
+        .expect_err("uninstall must abort if service stop cannot be confirmed");
+        assert!(err.contains("deactivating"));
+        assert!(!verified);
+        assert!(!cleaned);
+
+        // 3. Post-stop verification failure restarts supervision and preserves state.
         let mut stopped = false;
         let mut restarted = false;
         let mut cleaned = false;
@@ -1377,6 +1518,7 @@ Temperature
                 restarted = true;
                 Ok(())
             },
+            || panic!("on_restart_failure must not run when restart succeeded"),
             || {
                 cleaned = true;
                 Ok(())
@@ -1388,7 +1530,30 @@ Temperature
         assert!(restarted);
         assert!(!cleaned);
 
-        // Once firmware handoff is confirmed, cleanup runs cleanly.
+        // 4. If restart ALSO fails after post-stop handoff failure, invoke safe-cooling
+        // fallback and propagate BOTH failures without running cleanup.
+        let mut fallback_ran = false;
+        let mut cleaned = false;
+        let err = uninstall_system_with(
+            true,
+            || Ok(()),
+            || panic!("before_cleanup must not run when restart fails"),
+            || Ok(()),
+            || Err("post-stop handoff failed".into()),
+            || Err("systemd start refused".into()),
+            || fallback_ran = true,
+            || {
+                cleaned = true;
+                Ok(())
+            },
+        )
+        .expect_err("uninstall must report both handoff and restart failure");
+        assert!(err.contains("post-stop handoff failed"));
+        assert!(err.contains("systemd start refused"));
+        assert!(fallback_ran);
+        assert!(!cleaned);
+
+        // 5. Confirmed stop + confirmed handoff runs cleanup cleanly.
         let mut hook_ran = false;
         let mut cleaned = false;
         uninstall_system_with(
@@ -1398,6 +1563,7 @@ Temperature
             || Ok(()),
             || Ok(()),
             || panic!("restart must not run on success"),
+            || panic!("on_restart_failure must not run on success"),
             || {
                 cleaned = true;
                 Ok(())

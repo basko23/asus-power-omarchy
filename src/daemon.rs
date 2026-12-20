@@ -79,8 +79,9 @@ pub(crate) fn serve(main_loop: impl FnOnce() -> Result<()>) -> Result<()> {
     let result = main_loop();
     stop(0);
     RUNNING.store(false, Ordering::Relaxed);
-    modes.join().map_err(|_| "Mode controller panicked.")?;
+    let modes_result = modes.join().map_err(|_| "Mode controller panicked.")?;
     gpu.join().map_err(|_| "GPU controller panicked.")?;
     keys.join().map_err(|_| "Key listener panicked.")?;
-    result
+    result?;
+    modes_result
 }
