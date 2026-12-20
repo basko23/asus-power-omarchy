@@ -933,25 +933,66 @@ fn number(value: &str) -> Result<u32> {
         .map_err(|_| "Expected an unsigned integer.".into())
 }
 
-pub(crate) fn full_system_uninstall(stop_service: bool) -> Result<()> {
-    let _ = modes::restore_defaults(true);
+fn uninstall_system_with(
+    stop_service: bool,
+    restore: impl FnOnce() -> Result<()>,
+    before_cleanup: impl FnOnce(),
+    stop_svc: impl FnOnce() -> Result<()>,
+    verify_handoff: impl FnOnce() -> Result<()>,
+    restart_svc: impl FnOnce() -> Result<()>,
+    cleanup: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    restore()?;
     if stop_service {
-        let _ = command("/usr/bin/systemctl", &["disable", "--now", "asus-power-omarchy.service"]);
+        stop_svc()?;
+        if let Err(error) = verify_handoff() {
+            let _ = restart_svc();
+            return Err(error);
+        }
     } else {
-        let _ = command("/usr/bin/systemctl", &["disable", "asus-power-omarchy.service"]);
+        verify_handoff()?;
     }
-    for path in [
-        SERVICE_PATH,
-        "/usr/local/bin/asus-power-omarchy",
-        POLKIT_ACTION,
-        POLKIT_RULE,
-    ] {
-        let _ = fs::remove_file(path);
-    }
-    let _ = fs::remove_dir_all("/var/lib/asus-power-omarchy");
-    let _ = fs::remove_dir_all("/etc/asus-power-omarchy");
-    let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
-    Ok(())
+    before_cleanup();
+    cleanup()
+}
+
+pub(crate) fn full_system_uninstall_with_hook(
+    stop_service: bool,
+    before_cleanup: impl FnOnce(),
+) -> Result<()> {
+    uninstall_system_with(
+        stop_service,
+        || modes::restore_defaults(true),
+        before_cleanup,
+        || {
+            let _ = command("/usr/bin/systemctl", &["stop", "asus-power-omarchy.service"]);
+            Ok(())
+        },
+        modes::verify_firmware_fan_handoff,
+        || {
+            let _ = command("/usr/bin/systemctl", &["start", "asus-power-omarchy.service"]);
+            Ok(())
+        },
+        || {
+            let _ = command("/usr/bin/systemctl", &["disable", "asus-power-omarchy.service"]);
+            for path in [
+                SERVICE_PATH,
+                "/usr/local/bin/asus-power-omarchy",
+                POLKIT_ACTION,
+                POLKIT_RULE,
+            ] {
+                let _ = fs::remove_file(path);
+            }
+            let _ = fs::remove_dir_all("/var/lib/asus-power-omarchy");
+            let _ = fs::remove_dir_all("/etc/asus-power-omarchy");
+            let _ = command("/usr/bin/systemctl", &["daemon-reload"]);
+            Ok(())
+        },
+    )
+}
+
+pub(crate) fn full_system_uninstall(stop_service: bool) -> Result<()> {
+    full_system_uninstall_with_hook(stop_service, || {})
 }
 
 fn parse_semver(s: &str) -> (u32, u32, u32) {
@@ -1288,5 +1329,82 @@ Temperature
 ";
         assert_eq!(parse_nvidia_crit_temp(slowdown_only), Some(93));
         assert_eq!(parse_nvidia_crit_temp("GPU Current Temp : 45 C"), None);
+    }
+
+    #[test]
+    fn uninstall_aborts_and_preserves_state_when_firmware_handoff_fails() {
+        let mut stopped = false;
+        let mut restarted = false;
+        let mut cleaned = false;
+        let err = uninstall_system_with(
+            true,
+            || Err("firmware handoff failed".into()),
+            || panic!("before_cleanup must not run on restore failure"),
+            || {
+                stopped = true;
+                Ok(())
+            },
+            || Ok(()),
+            || {
+                restarted = true;
+                Ok(())
+            },
+            || {
+                cleaned = true;
+                Ok(())
+            },
+        )
+        .expect_err("uninstall must abort if restore_defaults fails");
+        assert!(err.contains("firmware handoff"));
+        assert!(!stopped);
+        assert!(!restarted);
+        assert!(!cleaned);
+
+        // If post-stop verification fails, supervision must be restarted and state preserved.
+        let mut stopped = false;
+        let mut restarted = false;
+        let mut cleaned = false;
+        let err = uninstall_system_with(
+            true,
+            || Ok(()),
+            || panic!("before_cleanup must not run when verification fails"),
+            || {
+                stopped = true;
+                Ok(())
+            },
+            || Err("post-stop handoff failed".into()),
+            || {
+                restarted = true;
+                Ok(())
+            },
+            || {
+                cleaned = true;
+                Ok(())
+            },
+        )
+        .expect_err("uninstall must abort if post-stop handoff fails");
+        assert!(err.contains("post-stop"));
+        assert!(stopped);
+        assert!(restarted);
+        assert!(!cleaned);
+
+        // Once firmware handoff is confirmed, cleanup runs cleanly.
+        let mut hook_ran = false;
+        let mut cleaned = false;
+        uninstall_system_with(
+            true,
+            || Ok(()),
+            || hook_ran = true,
+            || Ok(()),
+            || Ok(()),
+            || panic!("restart must not run on success"),
+            || {
+                cleaned = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(hook_ran);
+        assert!(cleaned);
     }
 }

@@ -66,20 +66,30 @@ case "${1:-user}" in
     ;;
   disable)
     if [ -x /usr/local/bin/asus-power-omarchy ]; then
-      sudo /usr/local/bin/asus-power-omarchy restore-defaults || true
+      sudo /usr/local/bin/asus-power-omarchy restore-defaults
     fi
     if systemctl is-active --quiet asus-power-omarchy.service || systemctl is-enabled --quiet asus-power-omarchy.service; then
-      sudo systemctl disable --now asus-power-omarchy.service
+      sudo systemctl stop asus-power-omarchy.service
+      if [ -x /usr/local/bin/asus-power-omarchy ] && ! sudo /usr/local/bin/asus-power-omarchy restore-defaults; then
+        sudo systemctl start asus-power-omarchy.service || true
+        exit 1
+      fi
+      sudo systemctl disable asus-power-omarchy.service
     fi
     rm -f "$HOME/.config/uwsm/env.d/80-asus-power-igpu"
     "$local_bin" integrate disable || true
     ;;
   uninstall)
     if [ -x /usr/local/bin/asus-power-omarchy ]; then
-      sudo /usr/local/bin/asus-power-omarchy restore-defaults --remove-deps || true
+      sudo /usr/local/bin/asus-power-omarchy restore-defaults --remove-deps
     fi
     if systemctl is-active --quiet asus-power-omarchy.service || systemctl is-enabled --quiet asus-power-omarchy.service; then
-      sudo systemctl disable --now asus-power-omarchy.service
+      sudo systemctl stop asus-power-omarchy.service
+      if [ -x /usr/local/bin/asus-power-omarchy ] && ! sudo /usr/local/bin/asus-power-omarchy restore-defaults; then
+        sudo systemctl start asus-power-omarchy.service || true
+        exit 1
+      fi
+      sudo systemctl disable asus-power-omarchy.service
     fi
     if [ -x "$local_bin" ]; then
       "$local_bin" integrate disable || true
