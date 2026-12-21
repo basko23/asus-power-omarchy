@@ -12,7 +12,7 @@ mod safety;
 mod smu;
 mod thermal;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1083,61 +1083,273 @@ pub(crate) fn full_system_uninstall(stop_service: bool) -> Result<()> {
     full_system_uninstall_with_hook(stop_service, || {})
 }
 
-fn parse_semver(s: &str) -> (u32, u32, u32) {
+const MARKETPLACE_CATALOG_URL: &str = "https://omarchyplugins.com/catalog.json";
+const MARKETPLACE_PLUGIN_URL: &str =
+    "https://omarchyplugins.com/plugin.html?id=io.github.basko23.asus-power";
+const MARKETPLACE_PLUGIN_ID: &str = "io.github.basko23.asus-power";
+const UPSTREAM_REPO_URL: &str = "https://github.com/basko23/asus-power-omarchy";
+const UPSTREAM_REPO_GIT_URL: &str = "https://github.com/basko23/asus-power-omarchy.git";
+
+#[derive(Deserialize)]
+struct MarketplaceCatalog {
+    plugins: Vec<MarketplaceCatalogPlugin>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarketplaceCatalogPlugin {
+    id: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    repo: String,
+    #[serde(default)]
+    verification_status: String,
+    #[serde(default)]
+    verification_snapshot_status: String,
+    #[serde(default)]
+    verification_commit: String,
+    #[serde(default)]
+    upstream_check_status: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct MarketplaceSnapshot {
+    version: String,
+    commit: String,
+}
+
+fn is_valid_commit_sha(sha: &str) -> bool {
+    sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
     let mut parts = s.trim().trim_start_matches('v').split('.');
-    let major = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let minor = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let patch = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    (major, minor, patch)
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn parse_marketplace_snapshot(json_bytes: &[u8]) -> Result<MarketplaceSnapshot> {
+    let catalog: MarketplaceCatalog =
+        serde_json::from_slice(json_bytes).map_err(|e| format!("Invalid Marketplace catalog: {e}"))?;
+    let plugin = catalog
+        .plugins
+        .into_iter()
+        .find(|p| p.id == MARKETPLACE_PLUGIN_ID)
+        .ok_or("ASUS Power Management was not found in the Omarchy Plugin Marketplace catalog.")?;
+    if plugin.verification_status != "verified" || plugin.verification_snapshot_status != "verified"
+    {
+        return Err("Marketplace snapshot is not currently verified.".into());
+    }
+    if plugin.upstream_check_status == "failed" {
+        return Err("Marketplace snapshot failed upstream compatibility checks.".into());
+    }
+    if plugin.repo.trim_end_matches('/') != UPSTREAM_REPO_URL {
+        return Err("Marketplace entry points to an unexpected repository URL.".into());
+    }
+    if !is_valid_commit_sha(&plugin.verification_commit) {
+        return Err("Marketplace snapshot has an invalid verification commit SHA.".into());
+    }
+    if parse_semver(&plugin.version).is_none() {
+        return Err("Marketplace snapshot has an invalid version string.".into());
+    }
+    Ok(MarketplaceSnapshot {
+        version: plugin.version.trim().trim_start_matches('v').to_owned(),
+        commit: plugin.verification_commit,
+    })
+}
+
+fn fetch_verified_marketplace_snapshot() -> Result<MarketplaceSnapshot> {
+    let output = Command::new("/usr/bin/curl")
+        .args([
+            "-fsSL",
+            "--compressed",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--max-time",
+            "15",
+            MARKETPLACE_CATALOG_URL,
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not query Omarchy Plugin Marketplace: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let msg = stderr.trim();
+        return Err(if msg.is_empty() {
+            "Could not reach Omarchy Plugin Marketplace.".into()
+        } else {
+            format!("Could not query Omarchy Plugin Marketplace: {msg}")
+        });
+    }
+    parse_marketplace_snapshot(&output.stdout)
+}
+
+fn evaluate_marketplace_update(
+    current_version: &str,
+    current_commit: &str,
+    snapshot: &MarketplaceSnapshot,
+) -> (bool, String) {
+    let latest_sem = parse_semver(&snapshot.version).unwrap_or((0, 0, 0));
+    let current_sem = parse_semver(current_version).unwrap_or((0, 0, 0));
+    if latest_sem > current_sem {
+        (true, format!("v{}", snapshot.version))
+    } else if latest_sem == current_sem
+        && is_valid_commit_sha(current_commit)
+        && snapshot.commit != current_commit
+    {
+        (
+            true,
+            format!("v{} ({})", snapshot.version, &snapshot.commit[..7]),
+        )
+    } else {
+        (false, format!("v{}", snapshot.version))
+    }
 }
 
 fn check_update() -> Result<serde_json::Value> {
     let current = env!("CARGO_PKG_VERSION");
-    let url = command(
-        "/usr/bin/curl",
-        &[
-            "-fsSLI",
-            "-o",
-            "/dev/null",
-            "-w",
-            "%{url_effective}",
-            "https://github.com/basko23/asus-power-omarchy/releases/latest",
-        ],
-    )?;
-    let tag = url
-        .trim()
-        .rsplit("/releases/tag/")
-        .next()
-        .filter(|t| t.starts_with('v'))
-        .ok_or("Could not determine latest GitHub release.")?;
-    let latest = tag.trim_start_matches('v');
-    let update_available = parse_semver(latest) > parse_semver(current);
+    let current_commit = env!("ASUS_POWER_GIT_SHA");
+    let snapshot = fetch_verified_marketplace_snapshot()?;
+    let (update_available, tag) = evaluate_marketplace_update(current, current_commit, &snapshot);
     Ok(serde_json::json!({
         "current": current,
-        "latest": latest,
+        "current_commit": current_commit,
+        "latest": snapshot.version,
         "tag": tag,
-        "update_available": update_available
+        "verified_commit": snapshot.commit,
+        "update_available": update_available,
+        "source": "marketplace"
     }))
 }
 
-fn update_plugin() -> Result<()> {
-    let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
-    let plugin_installer = env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|h| h.join(".config/omarchy/plugins/io.github.basko23.asus-power/install.sh"));
-    if Path::new(launcher).is_file()
-        && plugin_installer
-            .as_deref()
-            .is_some_and(|p| p.is_file())
+fn is_upstream_repo_url(url: &str) -> bool {
+    matches!(
+        url.trim().trim_end_matches('/'),
+        "https://github.com/basko23/asus-power-omarchy"
+            | "https://github.com/basko23/asus-power-omarchy.git"
+            | "git@github.com:basko23/asus-power-omarchy"
+            | "git@github.com:basko23/asus-power-omarchy.git"
+    )
+}
+
+fn is_valid_upstream_clone(dir: &Path) -> bool {
+    if !dir.join(".git").exists() || !dir.join("install.sh").is_file() {
+        return false;
+    }
+    let Some(dir_str) = dir.to_str() else {
+        return false;
+    };
+    command("/usr/bin/git", &["-C", dir_str, "remote", "get-url", "origin"])
+        .is_ok_and(|url| is_upstream_repo_url(&url))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateSource {
+    Existing(PathBuf),
+    CloneInto(PathBuf),
+}
+
+fn resolve_update_source(home: &Path, data_home: &Path) -> Result<UpdateSource> {
+    let plugin_dir = home.join(".config/omarchy/plugins/io.github.basko23.asus-power");
+    if is_valid_upstream_clone(&plugin_dir) {
+        return Ok(UpdateSource::Existing(plugin_dir));
+    }
+    if let Ok(raw) = fs::read_to_string(plugin_dir.join(".source-dir"))
+        && let Ok(canonical_home) = fs::canonicalize(home)
+        && let Ok(candidate) = fs::canonicalize(raw.trim())
+        && candidate.starts_with(&canonical_home)
+        && is_valid_upstream_clone(&candidate)
     {
-        let path_env = match env::var("PATH") {
+        return Ok(UpdateSource::Existing(candidate));
+    }
+    let cache_dir = data_home.join("asus-power-omarchy/src");
+    if is_valid_upstream_clone(&cache_dir) {
+        return Ok(UpdateSource::Existing(cache_dir));
+    }
+    if !cache_dir.exists() {
+        return Ok(UpdateSource::CloneInto(cache_dir));
+    }
+    Err(format!(
+        "Refusing to overwrite unexpected existing directory {}.",
+        cache_dir.display()
+    ))
+}
+
+fn shell_single_quote(value: &str) -> Result<String> {
+    if value.is_empty() || value.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("Refusing unsafe control character in path.".into());
+    }
+    Ok(format!("'{}'", value.replace('\'', "'\\''")))
+}
+
+fn marketplace_update_command(source: &UpdateSource, commit: &str) -> Result<String> {
+    if !is_valid_commit_sha(commit) {
+        return Err("Refusing to update to an invalid commit SHA.".into());
+    }
+    let dirty_guard = "{ { git diff --quiet && git diff --cached --quiet; } || { echo 'Local uncommitted changes in repo; commit or stash them before updating.' >&2; false; }; }";
+    match source {
+        UpdateSource::Existing(dir) => {
+            let dir_str = dir.to_str().ok_or("Update directory path is not valid UTF-8.")?;
+            let quoted = shell_single_quote(dir_str)?;
+            Ok(format!(
+                "cd {quoted} && {dirty_guard} && git fetch origin && git checkout --detach {commit} && ./install.sh install"
+            ))
+        }
+        UpdateSource::CloneInto(dir) => {
+            let dir_str = dir.to_str().ok_or("Update directory path is not valid UTF-8.")?;
+            let parent_str = dir
+                .parent()
+                .and_then(Path::to_str)
+                .ok_or("Invalid cache parent directory.")?;
+            let quoted_dir = shell_single_quote(dir_str)?;
+            let quoted_parent = shell_single_quote(parent_str)?;
+            Ok(format!(
+                "mkdir -p {quoted_parent} && git clone {UPSTREAM_REPO_GIT_URL} {quoted_dir} && cd {quoted_dir} && git checkout --detach {commit} && ./install.sh install"
+            ))
+        }
+    }
+}
+
+fn update_plugin() -> Result<()> {
+    let snapshot = fetch_verified_marketplace_snapshot()?;
+    let current_sem = parse_semver(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
+    let latest_sem = parse_semver(&snapshot.version).unwrap_or((0, 0, 0));
+    if latest_sem < current_sem {
+        return Err("Installed version is newer than the verified Marketplace snapshot.".into());
+    }
+    let launcher = "/usr/share/omarchy/bin/omarchy-launch-floating-terminal-with-presentation";
+    if Path::new(launcher).is_file() {
+        let home = env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or("HOME environment variable is not set.")?;
+        let data_home = env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".local/share"));
+        let source = resolve_update_source(&home, &data_home)?;
+        let cmd = marketplace_update_command(&source, &snapshot.commit)?;
+        let mut path_env = match env::var("PATH") {
             Ok(existing) if existing.split(':').any(|p| p == "/usr/share/omarchy/bin") => existing,
             Ok(existing) if !existing.is_empty() => format!("/usr/share/omarchy/bin:{existing}"),
             _ => "/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin".to_owned(),
         };
+        let cargo_bin = home.join(".cargo/bin");
+        if cargo_bin.is_dir()
+            && let Some(cargo_bin_str) = cargo_bin.to_str()
+            && !path_env.split(':').any(|p| p == cargo_bin_str)
+        {
+            path_env = format!("{cargo_bin_str}:{path_env}");
+        }
         Command::new(launcher)
             .env("PATH", path_env)
-            .arg(plugin_update_command())
+            .arg(cmd)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1145,10 +1357,9 @@ fn update_plugin() -> Result<()> {
             .map_err(|e| e.to_string())?;
         return Ok(());
     }
-    let url = "https://github.com/basko23/asus-power-omarchy/releases/latest";
     if Path::new("/usr/bin/xdg-open").is_file() {
         Command::new("/usr/bin/xdg-open")
-            .arg(url)
+            .arg(MARKETPLACE_PLUGIN_URL)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1156,12 +1367,10 @@ fn update_plugin() -> Result<()> {
             .map_err(|e| e.to_string())?;
         Ok(())
     } else {
-        Err(format!("Open {url} to view update instructions."))
+        Err(format!(
+            "Open {MARKETPLACE_PLUGIN_URL} to view verified update instructions."
+        ))
     }
-}
-
-fn plugin_update_command() -> &'static str {
-    "~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh install"
 }
 
 fn cardwire_install_command(helper: &str, has_root_helper: bool, already_installed: bool) -> String {
@@ -1396,11 +1605,140 @@ mod tests {
     }
 
     #[test]
-    fn plugin_update_command_uses_marketplace_snapshot_installer() {
+    fn parses_verified_marketplace_snapshot_and_rejects_unverified_or_tampered_entries() {
+        let sha = "2bb73491002f605771be8c0ccdaf2291b303ab98";
+        let valid = serde_json::json!({
+            "plugins": [{
+                "id": "io.github.basko23.asus-power",
+                "version": "1.0.13",
+                "repo": "https://github.com/basko23/asus-power-omarchy",
+                "verificationStatus": "verified",
+                "verificationSnapshotStatus": "verified",
+                "verificationCommit": sha,
+                "upstreamCheckStatus": "passed"
+            }]
+        });
+        let snap = parse_marketplace_snapshot(valid.to_string().as_bytes()).unwrap();
+        assert_eq!(snap.version, "1.0.13");
+        assert_eq!(snap.commit, sha);
+
+        // Reject unverified snapshot.
+        let mut unverified = valid.clone();
+        unverified["plugins"][0]["verificationStatus"] = serde_json::json!("pending");
+        assert!(parse_marketplace_snapshot(unverified.to_string().as_bytes()).is_err());
+
+        // Reject failed upstream check.
+        let mut failed = valid.clone();
+        failed["plugins"][0]["upstreamCheckStatus"] = serde_json::json!("failed");
+        assert!(parse_marketplace_snapshot(failed.to_string().as_bytes()).is_err());
+
+        // Reject tampered repo URL.
+        let mut wrong_repo = valid.clone();
+        wrong_repo["plugins"][0]["repo"] =
+            serde_json::json!("https://github.com/evil/asus-power-omarchy");
+        assert!(parse_marketplace_snapshot(wrong_repo.to_string().as_bytes()).is_err());
+
+        // Reject non-40-char or shell-injected commit SHA.
+        let mut bad_sha = valid;
+        bad_sha["plugins"][0]["verificationCommit"] = serde_json::json!("2bb7349; id");
+        assert!(parse_marketplace_snapshot(bad_sha.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn evaluates_marketplace_update_by_semver_and_verified_commit() {
+        let snap_13 = MarketplaceSnapshot {
+            version: "1.0.13".into(),
+            commit: "2bb73491002f605771be8c0ccdaf2291b303ab98".into(),
+        };
+        let snap_14 = MarketplaceSnapshot {
+            version: "1.0.14".into(),
+            commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        };
+
+        // Newer semver always offers update with clean version tag.
         assert_eq!(
-            plugin_update_command(),
-            "~/.config/omarchy/plugins/io.github.basko23.asus-power/install.sh install"
+            evaluate_marketplace_update(
+                "1.0.13",
+                "2bb73491002f605771be8c0ccdaf2291b303ab98",
+                &snap_14
+            ),
+            (true, "v1.0.14".into())
         );
+
+        // Same semver with a newer verified commit offers snapshot update with short SHA.
+        assert_eq!(
+            evaluate_marketplace_update(
+                "1.0.13",
+                "e33264a2db0f26e81859767cde4163e6c108b846",
+                &snap_13
+            ),
+            (true, "v1.0.13 (2bb7349)".into())
+        );
+
+        // Exact same semver and commit is up to date.
+        assert_eq!(
+            evaluate_marketplace_update(
+                "1.0.13",
+                "2bb73491002f605771be8c0ccdaf2291b303ab98",
+                &snap_13
+            ),
+            (false, "v1.0.13".into())
+        );
+
+        // Newer local semver never downgrades to older Marketplace snapshot.
+        assert_eq!(
+            evaluate_marketplace_update(
+                "1.1.0",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                &snap_13
+            ),
+            (false, "v1.0.13".into())
+        );
+    }
+
+    #[test]
+    fn marketplace_update_command_pins_verified_commit_and_quotes_paths() {
+        let sha = "2bb73491002f605771be8c0ccdaf2291b303ab98";
+        let existing = marketplace_update_command(
+            &UpdateSource::Existing(PathBuf::from("/home/u/my 'repo'/asus")),
+            sha,
+        )
+        .unwrap();
+        assert!(existing.starts_with("cd '/home/u/my '\\''repo'\\''/asus' && "));
+        assert!(existing.contains(&format!("git checkout --detach {sha} && ./install.sh install")));
+        assert!(existing.contains("git diff --quiet && git diff --cached --quiet"));
+        assert!(!existing.contains('"'));
+        assert!(!existing.contains("exit 1"));
+
+        let fresh = marketplace_update_command(
+            &UpdateSource::CloneInto(PathBuf::from("/home/u/.local/share/asus-power-omarchy/src")),
+            sha,
+        )
+        .unwrap();
+        assert!(fresh.contains("git clone https://github.com/basko23/asus-power-omarchy.git "));
+        assert!(fresh.ends_with(&format!("git checkout --detach {sha} && ./install.sh install")));
+        assert!(!fresh.contains('"'));
+
+        // Rejects invalid commit SHA and control characters in paths.
+        assert!(
+            marketplace_update_command(&UpdateSource::Existing(PathBuf::from("/home/u/a")), "main")
+                .is_err()
+        );
+        assert!(
+            marketplace_update_command(
+                &UpdateSource::Existing(PathBuf::from("/home/u/bad\npath")),
+                sha
+            )
+            .is_err()
+        );
+
+        assert!(is_upstream_repo_url("https://github.com/basko23/asus-power-omarchy"));
+        assert!(is_upstream_repo_url("https://github.com/basko23/asus-power-omarchy.git"));
+        assert!(is_upstream_repo_url("git@github.com:basko23/asus-power-omarchy.git"));
+        assert!(!is_upstream_repo_url("https://github.com/evil/asus-power-omarchy.git"));
+        assert!(!is_upstream_repo_url(
+            "https://github.com/basko23/asus-power-omarchy.evil.git"
+        ));
     }
 
     #[test]

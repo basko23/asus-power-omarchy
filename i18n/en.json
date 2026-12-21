@@ -251,7 +251,7 @@
   "upToDate": "You are on the latest version",
   "updateAvailableTitle": "Update available: %1",
   "installUpdateBtn": "Install update",
-  "hintCheckUpdates": "Checks GitHub Releases for a newer version of ASUS Power. Installing an update atomically updates the QML plugin, prebuilt binary (with SHA-256 verification), and system helper together.",
+  "hintCheckUpdates": "Checks the Omarchy Plugin Marketplace for a newer verified snapshot of ASUS Power. Installing an update checks out the exact verified commit in a terminal and rebuilds both the plugin and the system helper.",
   "hintPolkit": "Installs a Polkit policy and rule for active local wheel users so the panel stops asking for your password on every click. Requires one password confirmation.",
   "adaptiveBacklight": "Adaptive Backlight",
   "hintAdaptiveBacklight": "AMD Adaptive Backlight Management (ABM) for the built-in laptop display. Hardware dims the LED backlight and compensates contrast to save 0.5–1.5 W with zero CPU load.\n• Off (0) — accurate colors\n• 1–2 — mild/moderate savings (recommended on battery)\n• 3–4 — aggressive savings (noticeable contrast shift)",
