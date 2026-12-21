@@ -1165,17 +1165,19 @@ fn plugin_update_command() -> &'static str {
 }
 
 fn cardwire_install_command(helper: &str, has_root_helper: bool, already_installed: bool) -> String {
-    let activate = if has_root_helper {
-        " && { sudo /usr/local/bin/asus-power-omarchy gpu-engine cardwire || sudo systemctl enable --now cardwired.service; }"
-    } else {
-        " && { sudo systemctl disable --now supergfxd.service 2>/dev/null || true; sudo systemctl enable --now cardwired.service; }"
-    };
     let record = if has_root_helper && !already_installed {
         " && { sudo /usr/local/bin/asus-power-omarchy record-dep cardwire || true; }"
     } else {
         ""
     };
-    format!("{helper} -S --needed cardwire{activate}{record}")
+    // Never fall back to starting cardwired.service directly if gpu-engine refuses
+    // or rolls back the transition (e.g. conflicting GPU service or Eco/Ultimate mode).
+    let activate = if has_root_helper {
+        " && sudo /usr/local/bin/asus-power-omarchy gpu-engine cardwire"
+    } else {
+        ""
+    };
+    format!("{helper} -S --needed cardwire{record}{activate}")
 }
 
 fn json<T: Serialize>(value: T) -> Result<()> {
@@ -1218,16 +1220,13 @@ fn run(args: &[&str]) -> Result<()> {
         ["install-dep", pkg @ ("asusctl" | "supergfxctl")] => {
             let already_installed = Path::new(&format!("/usr/bin/{pkg}")).is_file();
             command("/usr/bin/pacman", &["-S", "--needed", "--noconfirm", pkg])?;
-            if *pkg == "asusctl" {
-                let _ = command("/usr/bin/systemctl", &["enable", "--now", "asusd.service"]);
-            } else if *pkg == "supergfxctl"
-                && command("/usr/bin/systemctl", &["is-active", "--quiet", "cardwired.service"])
-                    .is_err()
-            {
-                let _ = command("/usr/bin/systemctl", &["enable", "--now", "supergfxd.service"]);
-            }
             if !already_installed {
                 let _ = modes::record_installed_dep(pkg);
+            }
+            if *pkg == "asusctl" {
+                let _ = command("/usr/bin/systemctl", &["enable", "--now", "asusd.service"]);
+            } else if *pkg == "supergfxctl" {
+                let _ = gpu_modes::enable_supergfx_if_safe();
             }
             Ok(())
         }
@@ -1356,21 +1355,23 @@ mod tests {
     }
 
     #[test]
-    fn cardwire_install_command_guards_missing_root_helper_and_preserves_exit_code() {
+    fn cardwire_install_command_never_bypasses_gpu_engine_guard() {
         let with_helper = cardwire_install_command("/usr/bin/yay", true, false);
         assert!(with_helper.starts_with("/usr/bin/yay -S --needed cardwire && "));
-        assert!(with_helper.contains("gpu-engine cardwire"));
         assert!(with_helper.contains("record-dep cardwire"));
+        assert!(with_helper.ends_with(" && sudo /usr/local/bin/asus-power-omarchy gpu-engine cardwire"));
+        assert!(!with_helper.contains("cardwired.service"));
+        assert!(!with_helper.contains("|| sudo systemctl"));
         assert!(!with_helper.contains('"'));
 
         let without_helper = cardwire_install_command("/usr/bin/paru", false, false);
-        assert!(without_helper.starts_with("/usr/bin/paru -S --needed cardwire && "));
-        assert!(!without_helper.contains("/usr/local/bin/asus-power-omarchy"));
-        assert!(without_helper.contains("cardwired.service"));
-        assert!(!without_helper.contains('"'));
+        assert_eq!(without_helper, "/usr/bin/paru -S --needed cardwire");
 
         let already = cardwire_install_command("/usr/bin/yay", true, true);
-        assert!(!already.contains("record-dep"));
+        assert_eq!(
+            already,
+            "/usr/bin/yay -S --needed cardwire && sudo /usr/local/bin/asus-power-omarchy gpu-engine cardwire"
+        );
     }
 
     #[test]

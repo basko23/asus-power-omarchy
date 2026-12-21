@@ -772,13 +772,19 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
     if curves.iter().all(Option::is_none) {
         return handoff_fans_to_firmware_required(false, false);
     }
-    let active_tracking = load_fan_control_state().is_active() || load_safeguard_record().is_some();
+    let mut tracked = load_fan_control_state();
+    let active_tracking = tracked.is_active() || load_safeguard_record().is_some();
     let Some(hwmon) = fan_hwmon_strict()? else {
         if active_tracking {
             return Err("Custom fan curve hwmon interface is unavailable.".into());
         }
         return Ok(());
     };
+    for &ch in &tracked.curve_channels {
+        if !hwmon.join(format!("pwm{ch}_enable")).exists() {
+            return Err(format!("fan_hwmon pwm{ch}_enable is unavailable"));
+        }
+    }
     let supervised = crate::daemon::active();
     let mut curve_channels = Vec::new();
     // Write all fan curves first while firmware control (2) is active, then enable
@@ -799,8 +805,8 @@ fn write_fans(curves: [Option<Curve>; 3]) -> Result<()> {
     }
     if !curve_channels.is_empty() {
         record_fan_control_channels(&curve_channels, &[]);
+        tracked = load_fan_control_state();
     }
-    let mut tracked = load_fan_control_state();
     for (idx, curve) in curves.iter().enumerate() {
         let index = idx + 1;
         let enable = hwmon.join(format!("pwm{index}_enable"));
@@ -1070,22 +1076,36 @@ pub(crate) fn enforce_safe_cooling() {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CoolingRequirements {
+    require_curve: bool,
+    require_direct: bool,
+    curve_channels: Vec<usize>,
+    direct_channels: Vec<usize>,
+}
+
 fn apply_full_cooling_with(
     fan_dir: Option<&Path>,
     direct_dir: Option<&Path>,
+    reqs: &CoolingRequirements,
     mut write_enable: impl FnMut(&Path, u32) -> Result<()>,
 ) -> Result<()> {
     const MAX_CURVE: Curve = [
         20, 30, 40, 50, 60, 70, 80, 95, 100, 100, 100, 100, 100, 100, 100, 100,
     ];
-    let mut confirmed_channels = 0usize;
+    let mut confirmed_curves = 0usize;
+    let mut confirmed_direct = 0usize;
     let mut failures = Vec::new();
+    let must_confirm_curves = reqs.require_curve || !reqs.curve_channels.is_empty();
+    let must_confirm_direct = reqs.require_direct || !reqs.direct_channels.is_empty();
 
     if let Some(hwmon) = fan_dir {
         let mut present = Vec::new();
         for idx in 1..=3 {
             if hwmon.join(format!("pwm{idx}_enable")).exists() {
                 present.push(idx);
+            } else if reqs.curve_channels.contains(&idx) {
+                failures.push(format!("fan_hwmon pwm{idx}_enable is unavailable"));
             }
         }
         // Stage 100% curve points directly in the driver buffer (avoiding a
@@ -1109,7 +1129,7 @@ fn apply_full_cooling_with(
             match write_enable(&enable, 1) {
                 Ok(()) => {
                     if read::<u32>(&enable) == Some(1) && read::<u32>(&top_pwm) == Some(255) {
-                        confirmed_channels += 1;
+                        confirmed_curves += 1;
                     } else {
                         failures.push(format!(
                             "fan_hwmon pwm{idx} did not confirm enable=1 and point8_pwm=255"
@@ -1119,44 +1139,78 @@ fn apply_full_cooling_with(
                 Err(error) => failures.push(format!("fan_hwmon pwm{idx}_enable: {error}")),
             }
         }
+        if must_confirm_curves && confirmed_curves == 0 && failures.is_empty() {
+            failures.push("No custom fan curve channel confirmed 100% cooling.".into());
+        }
+    } else if must_confirm_curves {
+        failures.push(
+            "Custom fan curve hwmon interface is unavailable; cannot confirm 100% cooling.".into(),
+        );
     }
 
     if let Some(direct) = direct_dir {
+        let mut direct_failures = 0usize;
         for idx in 1..=3 {
             let enable = direct.join(format!("pwm{idx}_enable"));
             if !enable.exists() {
+                if reqs.direct_channels.contains(&idx) {
+                    failures.push(format!("asus_hwmon pwm{idx}_enable is unavailable"));
+                    direct_failures += 1;
+                }
                 continue;
             }
             match write_enable(&enable, 0) {
                 Ok(()) => {
                     if read::<u32>(&enable) == Some(0) {
-                        confirmed_channels += 1;
+                        confirmed_direct += 1;
                     } else {
                         failures.push(format!("asus_hwmon pwm{idx}_enable did not confirm 0"));
+                        direct_failures += 1;
                     }
                 }
-                Err(error) => failures.push(format!("asus_hwmon pwm{idx}_enable: {error}")),
+                Err(error) => {
+                    failures.push(format!("asus_hwmon pwm{idx}_enable: {error}"));
+                    direct_failures += 1;
+                }
             }
         }
+        if must_confirm_direct && confirmed_direct == 0 && direct_failures == 0 {
+            failures.push("No direct fan control channel confirmed 100% cooling.".into());
+        }
+    } else if must_confirm_direct {
+        failures.push(
+            "Direct fan control hwmon interface is unavailable; cannot confirm 100% cooling."
+                .into(),
+        );
     }
 
     if !failures.is_empty() {
         Err(failures.join("; "))
-    } else if confirmed_channels == 0 {
+    } else if confirmed_curves + confirmed_direct == 0 {
         Err("No controllable fan interface available.".into())
     } else {
         Ok(())
     }
 }
 
-fn apply_full_cooling_in(fan_dir: Option<&Path>, direct_dir: Option<&Path>) -> Result<()> {
-    apply_full_cooling_with(fan_dir, direct_dir, write_value)
+fn apply_full_cooling_in(
+    fan_dir: Option<&Path>,
+    direct_dir: Option<&Path>,
+    reqs: &CoolingRequirements,
+) -> Result<()> {
+    apply_full_cooling_with(fan_dir, direct_dir, reqs, write_value)
 }
 
 fn apply_full_cooling_override() -> Result<()> {
+    let mut tracked = load_fan_control_state();
+    let mode_uses_custom = load()
+        .ok()
+        .flatten()
+        .and_then(|db| db.get(db.mode).ok().cloned())
+        .is_some_and(|mode| uses_custom_fans(&mode));
     let fan = fan_hwmon_strict()?;
     let direct = asus_hwmon_strict()?;
-    let curve_channels: Vec<usize> = fan
+    let present_curve: Vec<usize> = fan
         .as_deref()
         .map(|hwmon| {
             (1..=3)
@@ -1164,7 +1218,7 @@ fn apply_full_cooling_override() -> Result<()> {
                 .collect()
         })
         .unwrap_or_default();
-    let direct_channels: Vec<usize> = direct
+    let present_direct: Vec<usize> = direct
         .as_deref()
         .map(|hwmon| {
             (1..=3)
@@ -1172,10 +1226,28 @@ fn apply_full_cooling_override() -> Result<()> {
                 .collect()
         })
         .unwrap_or_default();
-    if !curve_channels.is_empty() || !direct_channels.is_empty() {
-        record_fan_control_channels(&curve_channels, &direct_channels);
+    if !present_curve.is_empty() || !present_direct.is_empty() {
+        record_fan_control_channels(&present_curve, &present_direct);
+        for &ch in &present_curve {
+            if !tracked.curve_channels.contains(&ch) {
+                tracked.curve_channels.push(ch);
+            }
+        }
+        for &ch in &present_direct {
+            if !tracked.direct_channels.contains(&ch) {
+                tracked.direct_channels.push(ch);
+            }
+        }
+        tracked.curve_channels.sort_unstable();
+        tracked.direct_channels.sort_unstable();
     }
-    apply_full_cooling_in(fan.as_deref(), direct.as_deref())
+    let reqs = CoolingRequirements {
+        require_curve: tracked.corrupted || !tracked.curve_channels.is_empty() || mode_uses_custom,
+        require_direct: !tracked.direct_channels.is_empty(),
+        curve_channels: tracked.curve_channels,
+        direct_channels: tracked.direct_channels,
+    };
+    apply_full_cooling_in(fan.as_deref(), direct.as_deref(), &reqs)
 }
 
 fn clear_direct_fan_override_with(
@@ -2998,7 +3070,13 @@ mod tests {
         let blocked = direct_dir.join("pwm2_enable");
         fs::set_permissions(&blocked, fs::Permissions::from_mode(0o444)).unwrap();
 
-        let err = apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir))
+        let reqs = CoolingRequirements {
+            require_curve: true,
+            require_direct: true,
+            curve_channels: vec![1, 2],
+            direct_channels: vec![1, 2],
+        };
+        let err = apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir), &reqs)
             .expect_err("partial channel failure must not report override as engaged");
         assert!(err.contains("pwm2_enable"), "unexpected error: {err}");
         // Working channels still received full cooling while the error forces a retry.
@@ -3008,9 +3086,75 @@ mod tests {
 
         // Once the failing channel becomes writable, all channels confirm cleanly.
         fs::set_permissions(&blocked, fs::Permissions::from_mode(0o644)).unwrap();
-        apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir)).unwrap();
+        apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir), &reqs).unwrap();
         assert_eq!(read::<u32>(fan_dir.join("pwm1_auto_point8_pwm")), Some(255));
         assert_eq!(read::<u32>(fan_dir.join("pwm2_auto_point8_pwm")), Some(255));
+        assert_eq!(read::<u32>(direct_dir.join("pwm2_enable")), Some(0));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn full_cooling_fails_when_any_previously_tracked_fan_control_is_missing() {
+        let base = std::env::temp_dir().join(format!("asus-power-sg-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let fan_dir = base.join("curve");
+        let direct_dir = base.join("direct");
+        fs::create_dir_all(&fan_dir).unwrap();
+        fs::create_dir_all(&direct_dir).unwrap();
+
+        // Only pwm1 exists on fan_dir, while previously tracked curve_channels had [1, 2].
+        fs::write(fan_dir.join("pwm1_enable"), "1\n").unwrap();
+        for p in 1..=8 {
+            fs::write(fan_dir.join(format!("pwm1_auto_point{p}_temp")), "50\n").unwrap();
+            fs::write(fan_dir.join(format!("pwm1_auto_point{p}_pwm")), "64\n").unwrap();
+        }
+        fs::write(direct_dir.join("pwm1_enable"), "2\n").unwrap();
+        fs::write(direct_dir.join("pwm2_enable"), "2\n").unwrap();
+
+        let reqs = CoolingRequirements {
+            require_curve: true,
+            require_direct: true,
+            curve_channels: vec![1, 2],
+            direct_channels: vec![1, 2],
+        };
+
+        // Case 1: Missing tracked curve channel pwm2 while pwm1 and direct_dir succeed.
+        let err = apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir), &reqs)
+            .expect_err("missing tracked fan_hwmon pwm2 must keep retry active");
+        assert!(err.contains("fan_hwmon pwm2_enable is unavailable"), "{err}");
+        // Available channels still received 100% cooling while error keeps retry active.
+        assert_eq!(read::<u32>(fan_dir.join("pwm1_auto_point8_pwm")), Some(255));
+        assert_eq!(read::<u32>(direct_dir.join("pwm1_enable")), Some(0));
+        assert_eq!(read::<u32>(direct_dir.join("pwm2_enable")), Some(0));
+
+        // Case 2: Entire curve hwmon missing while direct_dir succeeds.
+        fs::write(direct_dir.join("pwm1_enable"), "2\n").unwrap();
+        let err = apply_full_cooling_in(None, Some(&direct_dir), &reqs)
+            .expect_err("missing tracked fan_hwmon interface must keep retry active");
+        assert!(err.contains("Custom fan curve hwmon interface is unavailable"), "{err}");
+        assert_eq!(read::<u32>(direct_dir.join("pwm1_enable")), Some(0));
+
+        // Case 3: Tracked direct channel missing while fan_dir succeeds.
+        fs::write(fan_dir.join("pwm2_enable"), "1\n").unwrap();
+        for p in 1..=8 {
+            fs::write(fan_dir.join(format!("pwm2_auto_point{p}_temp")), "50\n").unwrap();
+            fs::write(fan_dir.join(format!("pwm2_auto_point{p}_pwm")), "64\n").unwrap();
+        }
+        fs::remove_file(direct_dir.join("pwm2_enable")).unwrap();
+        let err = apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir), &reqs)
+            .expect_err("missing tracked direct pwm2 must keep retry active");
+        assert!(err.contains("asus_hwmon pwm2_enable is unavailable"), "{err}");
+        assert_eq!(read::<u32>(fan_dir.join("pwm2_auto_point8_pwm")), Some(255));
+
+        // Case 4: Entire direct hwmon missing while fan_dir succeeds.
+        let err = apply_full_cooling_in(Some(&fan_dir), None, &reqs)
+            .expect_err("missing tracked direct hwmon must keep retry active");
+        assert!(err.contains("Direct fan control hwmon interface is unavailable"), "{err}");
+
+        // Once all tracked controls reappear, cooling confirms cleanly.
+        fs::write(direct_dir.join("pwm2_enable"), "2\n").unwrap();
+        apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir), &reqs).unwrap();
         assert_eq!(read::<u32>(direct_dir.join("pwm2_enable")), Some(0));
 
         let _ = fs::remove_dir_all(&base);
@@ -3241,12 +3385,18 @@ mod tests {
             direct_channels: vec![],
         };
         let mut sg = FanSafeguard::default();
+        let cooling_reqs = CoolingRequirements {
+            require_curve: true,
+            require_direct: false,
+            curve_channels: vec![1],
+            direct_channels: vec![],
+        };
         let res = shutdown_fan_handoff(
             &mut sg,
             true,
             &state,
             || handoff_fans_to_firmware_in(Some(&fan_dir), Some(&direct_dir), &reqs),
-            || apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir)),
+            || apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir), &cooling_reqs),
         );
         assert!(res.is_err(), "failed firmware handoff must return Err");
         // Safe cooling must have been enforced on both curve points and direct channel
@@ -3390,7 +3540,18 @@ mod tests {
                     },
                 )
             },
-            || apply_full_cooling_in(Some(&fan_dir), Some(&direct_dir)),
+            || {
+                apply_full_cooling_in(
+                    Some(&fan_dir),
+                    Some(&direct_dir),
+                    &CoolingRequirements {
+                        require_curve: true,
+                        require_direct: true,
+                        curve_channels: vec![1],
+                        direct_channels: vec![1],
+                    },
+                )
+            },
         );
         assert!(res.is_err());
         assert_eq!(read::<u32>(&fan_enable), Some(1));
@@ -3463,8 +3624,14 @@ mod tests {
 
         // System with NO direct override (direct_dir = None) where pwm_enable=2 fails
         // while pwm_enable=1 succeeds: staging MAX_CURVE + enable=1 must apply 100% curve.
+        let reqs = CoolingRequirements {
+            require_curve: true,
+            require_direct: false,
+            curve_channels: vec![1],
+            direct_channels: vec![],
+        };
         let mut wrote_enable_1 = false;
-        apply_full_cooling_with(Some(&fan_dir), None, |path, val| {
+        apply_full_cooling_with(Some(&fan_dir), None, &reqs, |path, val| {
             if val == 2 {
                 return Err("EIO: pwm_enable=2 unsupported/failing".into());
             }
@@ -3479,7 +3646,7 @@ mod tests {
         assert_eq!(read::<u32>(fan_dir.join("pwm1_auto_point8_pwm")), Some(255));
 
         // If pwm_enable=1 also fails, staging curve points alone must NEVER succeed.
-        let err = apply_full_cooling_with(Some(&fan_dir), None, |path, val| {
+        let err = apply_full_cooling_with(Some(&fan_dir), None, &reqs, |path, val| {
             if path == fan_enable && val == 1 {
                 return Err("EIO: enable=1 failed".into());
             }

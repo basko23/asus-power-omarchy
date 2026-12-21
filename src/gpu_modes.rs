@@ -780,10 +780,69 @@ fn select(mode: Mode) -> Result<()> {
     select_unlocked(mode, false)
 }
 
+pub(crate) fn enable_supergfx_if_safe() -> Result<()> {
+    let _guard = crate::modes::lock()?;
+    if !Path::new("/usr/bin/supergfxctl").exists() {
+        return Err("Install supergfxctl first.".into());
+    }
+    let cardwire_state = command(
+        "/usr/bin/systemctl",
+        &[
+            "show",
+            "-p",
+            "ActiveState",
+            "-p",
+            "SubState",
+            "-p",
+            "MainPID",
+            "-p",
+            "UnitFileState",
+            "cardwired.service",
+        ],
+    )?;
+    let cardwire_inactive = cardwire_state.lines().any(|l| {
+        matches!(
+            l.trim(),
+            "ActiveState=inactive" | "ActiveState=failed"
+        )
+    }) && cardwire_state
+        .lines()
+        .any(|l| matches!(l.trim(), "SubState=dead" | "SubState=failed"))
+        && cardwire_state.lines().any(|l| l.trim() == "MainPID=0")
+        && !cardwire_state.lines().any(|l| {
+            matches!(
+                l.trim(),
+                "UnitFileState=enabled" | "UnitFileState=enabled-runtime"
+            )
+        });
+    if !cardwire_inactive || matches!(firmware("dgpu_disable"), Some(1)) {
+        return Ok(());
+    }
+    set_service("supergfxd.service", true)
+}
+
 fn select_engine(engine: Engine) -> Result<()> {
     let _guard = crate::modes::lock()?;
     let old = load()?;
     let mut config = old;
+    // Validate target engine prerequisites before stopping/disabling any
+    // currently active GPU service so a refused switch leaves services intact.
+    match engine {
+        Engine::Cardwire => {
+            if !Path::new(CARDWIRE).exists() {
+                return Err("Install Cardwire first.".into());
+            }
+            if matches!(firmware("dgpu_disable"), Some(1)) || firmware("gpu_mux_mode") == Some(0) {
+                return Err("Leave firmware Eco or Ultimate before selecting Cardwire.".into());
+            }
+        }
+        Engine::Supergfx => {
+            if !Path::new("/usr/bin/supergfxctl").exists() {
+                return Err("Install supergfxctl first.".into());
+            }
+        }
+        Engine::Firmware => {}
+    }
     if engine != Engine::Supergfx
         && (active("supergfxd.service") || enabled("supergfxd.service"))
     {
@@ -802,12 +861,6 @@ fn select_engine(engine: Engine) -> Result<()> {
     }
     match engine {
         Engine::Cardwire => {
-            if !Path::new(CARDWIRE).exists() {
-                return Err("Install Cardwire first.".into());
-            }
-            if matches!(firmware("dgpu_disable"), Some(1)) || firmware("gpu_mux_mode") == Some(0) {
-                return Err("Leave firmware Eco or Ultimate before selecting Cardwire.".into());
-            }
             let already_running = active("cardwired.service");
             if !already_running || !enabled("cardwired.service") {
                 set_service("cardwired.service", true)?;
@@ -824,9 +877,6 @@ fn select_engine(engine: Engine) -> Result<()> {
             config.target = Some(target);
         }
         Engine::Supergfx => {
-            if !Path::new("/usr/bin/supergfxctl").exists() {
-                return Err("Install supergfxctl first.".into());
-            }
             if matches!(firmware("dgpu_disable"), Some(1)) {
                 eco(false)?;
             }
